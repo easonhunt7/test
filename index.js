@@ -5,10 +5,10 @@
 // ========= Sing-box TUIC/Naive + Xray xHTTP 直连/Argo 固定隧道 变量设置 =========
 
 
-const TUIC_PORT = process.env.TUIC_PORT || "";                                        // TUIC 直连 UDP 端口（面板有 SERVER_PORT 时仍按原逻辑优先使用 SERVER_PORT；想彻底关闭 TUIC 请在面板环境变量设 DIRECT_PORT=0）
+const TUIC_PORT = process.env.TUIC_PORT || "";                                        // TUIC 直连 UDP 端口（留空=不部署 TUIC，SERVER_PORT 不会再自动启用 TUIC；填写后实际监听端口仍按原逻辑优先使用面板 SERVER_PORT）
 
 // ---- xHTTP 直连（H2=TCP，H3=UDP/QUIC；端口留空=不部署对应协议）----
-const XHTTP_H2_PORT = process.env.XHTTP_H2_PORT || "25806";                                // xHTTP-H2 直连 TCP 端口（须填翼龙面板已分配的端口）
+const XHTTP_H2_PORT = process.env.XHTTP_H2_PORT || "";                                // xHTTP-H2 直连 TCP 端口（须填翼龙面板已分配的端口）
 const XHTTP_H3_PORT = process.env.XHTTP_H3_PORT || "25806";                                // xHTTP-H3 直连 UDP 端口（须填翼龙面板已分配的端口）
 const XHTTP_SELF_SIGNED = process.env.XHTTP_SELF_SIGNED || "false";                   // xHTTP 自签确认：true=确认使用自签证书（allowInsecure=1）；false=不使用自签
 const XHTTP_DOMAIN = process.env.XHTTP_DOMAIN || "";                                  // xHTTP 直连域名（与 XHTTP_API 同时填写时走域名证书模式，优先于自签）
@@ -35,6 +35,8 @@ const ARGO_CONNECTIONS = process.env.ARGO_CONNECTIONS || "1";                   
 
 const CFIP = process.env.CFIP || "www.teamviewer.com";                                // 优选域名（备选 www.visa.com.hk  usa.visa.com  www.wto.org  www.shopify.com )
 
+const PUBLIC_IP = process.env.PUBLIC_IP || "";                                        // 直连节点公网 IP（留空=自动查询；自动查询不到时手动填写，勿填 0.0.0.0/内网 IP；域名证书模式节点不依赖此项）
+
 
 // ============================ 变量设置完成 ===============================
 // 说明：
@@ -47,6 +49,16 @@ const CFIP = process.env.CFIP || "www.teamviewer.com";                          
 //    有效期剩余 30 天以上时重启直接复用，不会每次重启都重新申请；运行期间每天检查一次续期。
 
 const DIRECT_PORT = process.env.DIRECT_PORT || process.env.SERVER_PORT || TUIC_PORT;
+// TUIC 开关只看置顶变量 TUIC_PORT 是否填写：
+// 翼龙面板会注入 SERVER_PORT，部分面板/Egg 还会注入 DIRECT_PORT，
+// 这些注入值只决定 TUIC 启用后的实际监听端口，绝不能单独把 TUIC 打开，
+// 否则 TUIC 会抢占 xHTTP-H3 的 UDP 端口，导致 xHTTP 只剩 H2 节点。
+// DIRECT_PORT=0 仍可作为显式关闭 TUIC 的覆盖开关。
+const TUIC_EXPLICITLY_ENABLED = (() => {
+  if (String(process.env.DIRECT_PORT || "").trim() === "0") return false;
+  const raw = String(TUIC_PORT || "").trim();
+  return raw !== "" && raw !== "0";
+})();
 const CFPORT = process.env.CFPORT || 443;
 const FILE_PATH = process.env.FILE_PATH || ".tmp";
 const URL_FILE_PATH = process.env.URL_FILE_PATH || "sub.txt";
@@ -54,12 +66,13 @@ const URL_FILE_PATH = process.env.URL_FILE_PATH || "sub.txt";
 const http = require("http");
 const https = require("https");
 const dns = require("dns");
+const net = require("net");
 const os = require("os");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const readline = require("readline");
-const { spawn, execSync, execFileSync } = require("child_process");
+const { spawn, execSync, execFile, execFileSync } = require("child_process");
 
 const log = (msg) => process.stdout.write(msg + "\n");
 
@@ -211,43 +224,120 @@ function formatHostForLink(host) {
   return h.includes(":") && !h.startsWith("[") ? `[${h}]` : h;
 }
 
-let publicIpFetchPromise = null;
-function fetchPublicIP() {
-  if (publicIpFetchPromise) return publicIpFetchPromise;
-  const fetchIP = (url) => new Promise((resolve, reject) => {
-    const req = https.get(url, { timeout: 3500 }, (res) => {
-      let data = "";
-      res.on("data", (c) => data += c);
-      res.on("end", () => {
-        const ip = data.trim();
-        ip ? resolve(ip) : reject(new Error("Empty"));
+// ==================== 公网 IP 查询 ====================
+// 旧逻辑的问题：翼龙面板注入的 SERVER_IP 经常是分配地址 0.0.0.0（或内网 IP），
+// 旧代码不校验就直接把它写进节点链接，于是节点地址变成 0.0.0.0；
+// 且只查两个 IP 回显服务，面板网络拦截其中域名时就查不到。
+// 新逻辑：手动 PUBLIC_IP > 面板 SERVER_IP（仅当它是公网 IP 时）> 多个回显服务并行查询
+//（结果必须通过公网 IP 校验）> 本机网卡公网 IP > 已配置的直连域名 > 127.0.0.1 占位并警告。
+function isPublicIP(ip) {
+  const value = String(ip || "").trim();
+  const version = net.isIP(value);
+  if (version === 4) {
+    const p = value.split(".").map(Number);
+    if (p[0] === 0 || p[0] === 10 || p[0] === 127) return false;
+    if (p[0] === 169 && p[1] === 254) return false;
+    if (p[0] === 172 && p[1] >= 16 && p[1] <= 31) return false;
+    if (p[0] === 192 && p[1] === 168) return false;
+    if (p[0] === 192 && p[1] === 0) return false;
+    if (p[0] === 198 && (p[1] === 18 || p[1] === 19)) return false;
+    if (p[0] >= 224) return false;
+    return true;
+  }
+  if (version === 6) {
+    const lower = value.toLowerCase();
+    if (lower === "::" || lower === "::1") return false;
+    if (lower.startsWith("fe8") || lower.startsWith("fe9") || lower.startsWith("fea") || lower.startsWith("feb")) return false;
+    if (lower.startsWith("fc") || lower.startsWith("fd")) return false;
+    if (lower.startsWith("2001:db8")) return false;
+    return true;
+  }
+  return false;
+}
+
+function parseIpEchoResponse(body) {
+  const text = String(body || "").trim();
+  const traceMatch = text.match(/^ip=([^\s]+)$/m);
+  const candidate = (traceMatch ? traceMatch[1] : text.split(/\s+/)[0] || "").trim();
+  return isPublicIP(candidate) ? candidate : null;
+}
+
+let publicIpResolvePromise = null;
+function resolvePublicIP() {
+  if (publicIpResolvePromise) return publicIpResolvePromise;
+  publicIpResolvePromise = (async () => {
+    // 1. 手动填写的 PUBLIC_IP：接受公网 IP 或域名，拒绝 0.0.0.0/内网 IP 这类明显错误值
+    const manual = String(PUBLIC_IP || "").trim();
+    if (manual) {
+      if (isPublicIP(manual)) return { host: manual, source: "PUBLIC_IP 手动设置" };
+      const manualDomain = normalizeDomain(manual);
+      if (manualDomain) return { host: manualDomain, source: "PUBLIC_IP 手动设置（域名）" };
+      log(`[警告] PUBLIC_IP="${manual}" 不是有效的公网 IP/域名，已忽略并改为自动查询。`);
+    }
+
+    // 2. 面板注入的 SERVER_IP：只有确实是公网 IP 时才采用，0.0.0.0/内网 IP 直接忽略
+    const serverIp = String(process.env.SERVER_IP || "").trim();
+    if (serverIp && isPublicIP(serverIp)) {
+      return { host: serverIp, source: "面板 SERVER_IP" };
+    }
+
+    // 3. 多个 IP 回显服务并行查询，第一个返回合法公网 IP 的胜出
+    const echoUrls = [
+      "https://api.ipify.org",
+      "https://ipv4.icanhazip.com",
+      "https://checkip.amazonaws.com",
+      "https://ipinfo.io/ip",
+      "https://ifconfig.me/ip",
+      "https://www.cloudflare.com/cdn-cgi/trace"
+    ];
+    const fetchOne = (url) => new Promise((resolve, reject) => {
+      const req = https.get(url, { timeout: 4000, headers: { "User-Agent": "Mozilla/5.0" } }, (res) => {
+        let data = "";
+        res.on("data", (c) => data += c);
+        res.on("end", () => {
+          const ip = res.statusCode === 200 ? parseIpEchoResponse(data) : null;
+          ip ? resolve(ip) : reject(new Error(`Invalid response from ${url}`));
+        });
       });
+      req.on("error", reject);
+      req.on("timeout", () => { req.destroy(); reject(new Error(`Timeout ${url}`)); });
     });
-    req.on("error", reject);
-    req.on("timeout", () => { req.destroy(); reject(new Error("Timeout")); });
-  });
+    try {
+      const ip = await Promise.any(echoUrls.map(fetchOne));
+      return { host: ip, source: "自动查询" };
+    } catch (e) {}
 
-  publicIpFetchPromise = fetchIP("https://api.ipify.org")
-    .catch(() => fetchIP("https://ipv4.icanhazip.com"))
-    .catch(() => "127.0.0.1");
-  return publicIpFetchPromise;
+    // 4. 本机网卡上的公网 IP（无 NAT 的面板可能直接把公网 IP 分配到容器网卡）
+    try {
+      for (const addrs of Object.values(os.networkInterfaces())) {
+        for (const addr of addrs || []) {
+          if (!addr.internal && isPublicIP(addr.address)) {
+            return { host: addr.address, source: "本机网卡" };
+          }
+        }
+      }
+    } catch (e) {}
+
+    return null;
+  })();
+  return publicIpResolvePromise;
 }
 
-function getPublicIP() {
-  const overrideIp = process.env.SERVER_IP || process.env.CFIP;
-  if (overrideIp && overrideIp.trim() && overrideIp !== "www.visa.co.jp") {
-    return Promise.resolve(overrideIp.trim());
+// 直连节点主机地址：查不到公网 IP 时回退到已配置的直连域名（其 A 记录本就指向本机），
+// 再不行才用 127.0.0.1 占位并明确警告，绝不生成 0.0.0.0 地址。
+async function getDirectHost() {
+  const resolved = await resolvePublicIP();
+  if (resolved) {
+    log(`[网络] 直连节点地址: ${resolved.host}（来源: ${resolved.source}）`);
+    return resolved.host;
   }
-  return fetchPublicIP();
-}
-
-// 直连节点主机地址：只认 SERVER_IP，不把 Argo 的优选域名 CFIP 误用为直连地址
-function getDirectPublicIP() {
-  const overrideIp = process.env.SERVER_IP;
-  if (overrideIp && overrideIp.trim()) {
-    return Promise.resolve(overrideIp.trim());
+  const fallbackDomain = normalizeDomain(XHTTP_DOMAIN) || normalizeDomain(NAIVE_DOMAIN);
+  if (fallbackDomain) {
+    log(`[警告] 公网 IP 自动查询失败，节点地址回退使用直连域名 ${fallbackDomain}。`);
+    return fallbackDomain;
   }
-  return fetchPublicIP();
+  log("[警告] 公网 IP 自动查询失败且未配置直连域名，节点地址暂用 127.0.0.1 占位，请在置顶变量 PUBLIC_IP 手动填写服务器公网 IP 后重启。");
+  return "127.0.0.1";
 }
 
 function generateCertificates(keyPath, certPath) {
@@ -670,6 +760,39 @@ function startCertRenewalTimer() {
   if (timer.unref) timer.unref();
 }
 
+// 启动前先做一次配置检查，失败原因直接打到面板日志，避免进程静默退出只剩 exit code
+function validateCoreConfig(binary, args, label) {
+  return new Promise((resolve) => {
+    execFile(binary, args, { timeout: 10000 }, (err, stdout, stderr) => {
+      if (err) {
+        const detail = String(stderr || stdout || err.message).trim().split("\n").filter(Boolean).slice(-5).join(" | ");
+        log(`[警告] ${label} 配置检查未通过: ${detail}`);
+      }
+      resolve(!err);
+    });
+  });
+}
+
+// 转发核心进程 stderr 的前 20 行到面板日志，便于定位绑定失败/配置错误，之后丢弃避免刷屏
+function forwardProcessStderr(proc, label) {
+  if (!proc || !proc.stderr) return;
+  let lines = 0;
+  let buffer = "";
+  proc.stderr.on("data", (chunk) => {
+    buffer += chunk.toString();
+    let idx;
+    while ((idx = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, idx).trim();
+      buffer = buffer.slice(idx + 1);
+      if (line && lines < 20) {
+        log(`[${label}] ${line}`);
+        lines++;
+      }
+    }
+    if (buffer.length > 8192) buffer = "";
+  });
+}
+
 async function startSingBox() {
   if (isExiting) return;
   try {
@@ -688,13 +811,14 @@ async function startSingBox() {
       try { fs.writeFileSync(singboxVersionFilePath, SINGBOX_VER, "utf-8"); } catch (e) {}
     }
     fs.chmodSync(singboxPath, 0o775);
+    await validateCoreConfig(singboxPath, ["check", "-c", singboxConfigPath], "Sing-box");
 
     singboxProc = spawn(singboxPath, ["run", "-c", singboxConfigPath], {
       env: Object.assign({}, GO_BASE_ENV, { GOMEMLIMIT: singboxMemLimit }),
       stdio: ["ignore", "ignore", "pipe"],
       detached: true
     });
-    if (singboxProc.stderr) singboxProc.stderr.resume();
+    forwardProcessStderr(singboxProc, "Sing-box");
 
     singboxProc.on("exit", (code) => {
       if (isExiting) return;
@@ -753,13 +877,14 @@ except Exception as e:
       try { fs.unlinkSync(tempZip); } catch (e) {}
     }
     fs.chmodSync(webPath, 0o775);
+    await validateCoreConfig(webPath, ["run", "-test", "-c", xrayConfigPath], "Xray");
 
     webProc = spawn(webPath, ["run", "-c", xrayConfigPath], {
       env: Object.assign({}, GO_BASE_ENV, { GOMEMLIMIT: xrayMemLimit }),
       stdio: ["ignore", "ignore", "pipe"],
       detached: true
     });
-    if (webProc.stderr) webProc.stderr.resume();
+    forwardProcessStderr(webProc, "Xray");
 
     webProc.on("exit", (code) => {
       if (isExiting) return;
@@ -847,7 +972,7 @@ async function main() {
   const domainTrim = ARGO_DOMAIN.trim();
   const authTrim = ARGO_AUTH.trim();
 
-  const tuicPort = parsePort(DIRECT_PORT, "TUIC_PORT");
+  const tuicPort = TUIC_EXPLICITLY_ENABLED ? parsePort(DIRECT_PORT, "TUIC_PORT") : null;
   let xhttpH2Port = parsePort(XHTTP_H2_PORT, "XHTTP_H2_PORT");
   let xhttpH3Port = parsePort(XHTTP_H3_PORT, "XHTTP_H3_PORT");
   let naiveH2Port = parsePort(NAIVE_H2_PORT, "NAIVE_H2_PORT");
@@ -889,6 +1014,10 @@ async function main() {
   naiveH3Port = claimListener(naiveH3Port, "udp", "Naive-H3 直连");
   enableXhttpDirect = Boolean(xhttpH2Port || xhttpH3Port);
   enableNaive = Boolean(naiveH2Port || naiveH3Port);
+
+  // 启动摘要：直接在日志里看清每个协议最终是否启用、监听哪个端口，便于排查"只生成 H2"类问题
+  const fmtListener = (port, protocol) => port ? `${port}/${protocol}` : "off";
+  log(`[变量] TUIC=${fmtListener(enableTuic ? tuicPort : null, "udp")} xHTTP-H2=${fmtListener(xhttpH2Port, "tcp")} xHTTP-H3=${fmtListener(xhttpH3Port, "udp")} Naive-H2=${fmtListener(naiveH2Port, "tcp")} Naive-H3=${fmtListener(naiveH3Port, "udp")} Argo=${enableArgoFixed ? `${argoPort}/tcp(回源)` : "off"}`);
 
   try { execSync("pkill -9 -f sing-box || pkill -9 -f xray || pkill -9 -f cloudflared", { stdio: "ignore" }); } catch (e) {}
 
@@ -1146,13 +1275,13 @@ async function main() {
 
   // ---- 节点链接（顺序：TUIC / xHTTP 直连 / Naive / Argo）----
   if (enableTuic) {
-    const publicIp = await getPublicIP();
+    const publicIp = formatHostForLink(await getDirectHost());
     const directTuic = `tuic://${UUID}:${TUIC_PASSWORD}@${publicIp}:${tuicPort}?sni=www.bing.com&alpn=h3&congestion_control=bbr&allowInsecure=1#TUIC_easyshare`;
     globalLinks.push(directTuic);
   }
 
   if (enableXhttpDirect && xhttpCert) {
-    const xhttpHost = xhttpCert.host || formatHostForLink(await getDirectPublicIP());
+    const xhttpHost = xhttpCert.host || formatHostForLink(await getDirectHost());
     if (xhttpH2Port) {
       globalLinks.push(`vless://${UUID}@${xhttpHost}:${xhttpH2Port}?encryption=none&security=tls&sni=${xhttpCert.sni}&alpn=h2&fp=chrome&type=xhttp&mode=auto&path=${encodeURIComponent(XHTTP_H2_PATH)}&allowInsecure=${xhttpCert.insecure}#XHTTP-H2_easyshare`);
     }
@@ -1180,6 +1309,7 @@ async function main() {
   }
 
   if (globalLinks.length > 0) {
+    log(`[链接] 共生成 ${globalLinks.length} 个节点: ${globalLinks.map((l) => decodeURIComponent(l.split("#")[1] || "")).join(", ")}`);
     const base64Sub = Buffer.from(globalLinks.join("\r\n")).toString("base64");
     const consoleFormatted = `====================== Base64 订阅/链接 ======================\n${base64Sub}\n==============================================================`;
 
