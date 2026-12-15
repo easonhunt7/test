@@ -16,12 +16,12 @@ const TUIC_DOMAIN = process.env.TUIC_DOMAIN || "";                              
 
 // ---- xHTTP 直连（H2=TCP，H3=UDP/QUIC；端口留空=不部署对应协议）----
 const XHTTP_H2_PORT = process.env.XHTTP_H2_PORT || "";                                // xHTTP-H2 直连 TCP 端口（须填翼龙面板已分配的端口）
-const XHTTP_H3_PORT = process.env.XHTTP_H3_PORT || "";                                // xHTTP-H3 直连 UDP 端口（须填翼龙面板已分配的端口）
+const XHTTP_H3_PORT = process.env.XHTTP_H3_PORT || "25806";                                // xHTTP-H3 直连 UDP 端口（须填翼龙面板已分配的端口）
 const XHTTP_DOMAIN = process.env.XHTTP_DOMAIN || "";                                  // xHTTP 直连域名（与 CF_API_TOKEN 同时具备=域名证书版；缺任一=自签证书版）
 
 // ---- NaiveProxy 直连（只有域名证书 + API 模式；H2=TCP，H3=UDP/QUIC）----
 const NAIVE_H2_PORT = process.env.NAIVE_H2_PORT || "";                                // Naive-H2 直连 TCP 端口（留空=不部署）
-const NAIVE_H3_PORT = process.env.NAIVE_H3_PORT || "";                                // Naive-H3 直连 UDP 端口（留空=不部署）
+const NAIVE_H3_PORT = process.env.NAIVE_H3_PORT || "26236";                                // Naive-H3 直连 UDP 端口（留空=不部署）
 const NAIVE_DOMAIN = process.env.NAIVE_DOMAIN || "";                                  // Naive 直连域名（端口/域名/CF_API_TOKEN 缺任一=不部署 Naive；A/AAAA 记录需指向本机）
                                                                                       // Naive 用户名/密码不再支持自定义：自动随机生成 32 位用户名 + 64 位密码并持久化到 .tmp/naive_uuid.txt
 
