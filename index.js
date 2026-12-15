@@ -2,75 +2,47 @@
 { const w = process.stderr.write; process.stderr.write = (chunk, ...args) => typeof chunk === 'string' && chunk.includes('DeprecationWarning') ? true : w.apply(process.stderr, [chunk, ...args]); }
 
 
-// ========= Sing-box TUIC/Naive + Xray xHTTP 直连/Argo 固定隧道 变量设置 =========
+// ========= NaiveProxy / xHTTP / TUIC / xHTTP 固定隧道 变量设置 =========
 
+const CF_API_TOKEN = process.env.CF_API_TOKEN || "";                                  // Cloudflare API（只填一次，Naiveproxy/xHTTP/TUIC 可共用）
 
-// ---- 域名证书共用 API（只填一次，TUIC/xHTTP/Naive 任一协议用域名证书时自动复用）----
-const CF_API_TOKEN = process.env.CF_API_TOKEN || "";
-                                                                                      // Cloudflare API Token（DNS-01 申请证书；需域名所在 Zone 的 DNS 编辑 + Zone 读取权限）
+const NAIVE_H2_PORT = process.env.NAIVE_H2_PORT || "";                                // NaiveProxy 直连 TCP 端口（留空=不部署）
+const NAIVE_H3_PORT = process.env.NAIVE_H3_PORT || "";                                // NaiveProxy 直连 UDP 端口（留空=不部署）
+const NAIVE_DOMAIN = process.env.NAIVE_DOMAIN || "";                                  // NaiveProxy 域名（必填项，留空=不部署）
+                                                                                     
+const XHTTP_H2_PORT = process.env.XHTTP_H2_PORT || "";                                // xHTTP 直连 TCP 端口（留空=不部署）
+const XHTTP_H3_PORT = process.env.XHTTP_H3_PORT || "";                                // xHTTP 直连 UDP 端口（留空=不部署）
+const XHTTP_DOMAIN = process.env.XHTTP_DOMAIN || "";                                  // xHTTP 域名（填入=使用域名证书；留空=使用自签证书）
 
-// ---- TUIC 直连（UDP；端口留空=不部署）----
-const TUIC_PORT = process.env.TUIC_PORT || "";                                        // TUIC 直连 UDP 端口（填写后实际监听端口仍按原逻辑优先使用面板 SERVER_PORT）
-const TUIC_DOMAIN = process.env.TUIC_DOMAIN || "";                                    // TUIC 直连域名（与 CF_API_TOKEN 同时具备=域名证书版；缺任一=自签证书版）
-                                                                                      // TUIC 用户名即 UUID（36 位），密码自动随机生成 64 位并持久化到 .tmp/tuic_password.txt，不支持自定义
-
-// ---- xHTTP 直连（H2=TCP，H3=UDP/QUIC；端口留空=不部署对应协议）----
-const XHTTP_H2_PORT = process.env.XHTTP_H2_PORT || "";                                // xHTTP-H2 直连 TCP 端口（须填翼龙面板已分配的端口）
-const XHTTP_H3_PORT = process.env.XHTTP_H3_PORT || "25806";                                // xHTTP-H3 直连 UDP 端口（须填翼龙面板已分配的端口）
-const XHTTP_DOMAIN = process.env.XHTTP_DOMAIN || "";                                  // xHTTP 直连域名（与 CF_API_TOKEN 同时具备=域名证书版；缺任一=自签证书版）
-
-// ---- NaiveProxy 直连（只有域名证书 + API 模式；H2=TCP，H3=UDP/QUIC）----
-const NAIVE_H2_PORT = process.env.NAIVE_H2_PORT || "";                                // Naive-H2 直连 TCP 端口（留空=不部署）
-const NAIVE_H3_PORT = process.env.NAIVE_H3_PORT || "26236";                                // Naive-H3 直连 UDP 端口（留空=不部署）
-const NAIVE_DOMAIN = process.env.NAIVE_DOMAIN || "";                                  // Naive 直连域名（端口/域名/CF_API_TOKEN 缺任一=不部署 Naive；A/AAAA 记录需指向本机）
-                                                                                      // Naive 用户名/密码不再支持自定义：自动随机生成 32 位用户名 + 64 位密码并持久化到 .tmp/naive_uuid.txt
-
-// ---- Argo 固定隧道（原有逻辑不变）----
-const ARGO_PORT = process.env.ARGO_PORT || "8001";                                    // 固定隧道回源端口（本地端口，与服务URL端口一致 http://127.0.0.1:8001；不要与面板公网端口重复，重复时改此值并同步 Cloudflare 隧道后台服务地址）
+const TUIC_PORT = process.env.TUIC_PORT || "";                                        // TUIC 直连 UDP 端口（留空=不部署）
+const TUIC_DOMAIN = process.env.TUIC_DOMAIN || "";                                    // TUIC 域名（填入=使用域名证书；留空=使用自签证书）
+                                                                                    
+// ----------------- Argo 固定隧道 -----------------
+const ARGO_PORT = process.env.ARGO_PORT || "8001";                                    // 固定隧道回源端口（与服务URL端口一致 http://127.0.0.1:8001 不能与面板公网端口相同）
 
 const ARGO_DOMAIN = process.env.ARGO_DOMAIN || "";                                    // 固定隧道域名（必须与 PORT/AUTH 同时具备才部署）
 
 const ARGO_AUTH = process.env.ARGO_AUTH || "";                                        // 固定隧道 Token（必须与 PORT/DOMAIN 同时具备才部署）
 
-const ARGO_PROTOCOL = process.env.ARGO_PROTOCOL || "quic";                            // http2或quic（http2=稳定+低占用；quic=响应快+占用略高）
+const ARGO_PROTOCOL = process.env.ARGO_PROTOCOL || "quic";                            // http2 或 quic（http2=稳定+低占用 ；quic=响应快+占用略高）
 
-const ARGO_CONNECTIONS = process.env.ARGO_CONNECTIONS || "1";                         // 隧道连接数量 建议http2≤4，quic=1
+const ARGO_CONNECTIONS = process.env.ARGO_CONNECTIONS || "1";                         // 隧道连接数量 （建议http2≤4 ；quic=1）
 
 const CFIP = process.env.CFIP || "www.teamviewer.com";                                // 优选域名（备选 www.visa.com.hk  usa.visa.com  www.wto.org  www.shopify.com )
 
-const PUBLIC_IP = process.env.PUBLIC_IP || "";                                        // 直连节点公网 IP（留空=自动查询；自动查询不到时手动填写，勿填 0.0.0.0/内网 IP；域名证书模式节点不依赖此项）
 
+// ----- 服务器公网 IP 地址（留空=自动查询） -----
+const PUBLIC_IP = process.env.PUBLIC_IP || "";                                         
 
 // ============================ 变量设置完成 ===============================
-// 说明：
-// 1. 同一数字端口可同时给 TCP 与 UDP 协议使用（例如 TUIC-UDP 与 xHTTP-H2-TCP 同号），
-//    但同为 TCP 或同为 UDP 的两个协议不能同号。端口按 NaiveProxy > xHTTP > TUIC 的顺序先填先得，
-//    被占用时剩余协议退出部署并在日志中提示。Argo 回源是本地端口，不参与抢占，只需不要与面板公网端口重复。
-// 2. TUIC/xHTTP 证书由 domain+api 控制：端口留空=不部署；填了端口但域名/CF_API_TOKEN 缺任一=自签证书版；
-//    端口+域名+CF_API_TOKEN 齐全=域名证书版，申请失败时回退自签证书版继续部署。
-// 3. Naive 没有自签模式：端口/NAIVE_DOMAIN/CF_API_TOKEN 缺任一或证书申请失败时，只跳过 Naive，不影响其他节点。
-// 4. 域名证书通过 Cloudflare DNS-01（Let's Encrypt）申请并缓存到 FILE_PATH/certs/<域名>/，
-//    有效期剩余 30 天以上时重启直接复用，不会每次重启都重新申请；运行期间每天检查一次续期。
-// 5. Naive 用户名/密码自动随机生成（32 位 + 64 位十六进制）并持久化，不支持自定义；
-//    删除 FILE_PATH/naive_uuid.txt 后重启会重新生成，旧 Naive 链接随之失效。
-// 6. TUIC 用户名为 UUID、密码自动随机生成 64 位并持久化；
-//    TUIC/xHTTP/Naive 填同一域名时共用同一张证书，CF_API_TOKEN 只需在顶部填一次。
-// 7. Sing-box/Xray/cloudflared 核心下载优先直连 GitHub，失败自动切换 GITHUB_PROXY 代理下载。
 
 const DIRECT_PORT = process.env.DIRECT_PORT || process.env.SERVER_PORT || TUIC_PORT;
-// TUIC 开关只看置顶变量 TUIC_PORT 是否填写：
-// 翼龙面板会注入 SERVER_PORT，部分面板/Egg 还会注入 DIRECT_PORT，
-// 这些注入值只决定 TUIC 启用后的实际监听端口，绝不能单独把 TUIC 打开，
-// 否则 TUIC 会抢占 xHTTP-H3 的 UDP 端口，导致 xHTTP 只剩 H2 节点。
-// DIRECT_PORT=0 仍可作为显式关闭 TUIC 的覆盖开关。
 const TUIC_EXPLICITLY_ENABLED = (() => {
   if (String(process.env.DIRECT_PORT || "").trim() === "0") return false;
   const raw = String(TUIC_PORT || "").trim();
   return raw !== "" && raw !== "0";
 })();
 const CFPORT = process.env.CFPORT || 443;
-// FILE_PATH 必须转绝对路径：Xray 按配置文件所在目录解析配置里的相对证书路径，
-// 相对路径 ".tmp" 会被拼成 ".tmp/.tmp/certs/..." 导致证书找不到、配置检查失败。
 const FILE_PATH = require("path").resolve(process.env.FILE_PATH || ".tmp");
 const URL_FILE_PATH = require("path").resolve(process.env.URL_FILE_PATH || "sub.txt");
 
@@ -94,11 +66,6 @@ const iataMap = {
   LHR: "英国", FRA: "德国", CDG: "法国", AMS: "荷兰", HEL: "芬兰"
 };
 
-// 内存分档依据：读容器 cgroup 限额（翼龙面板的实际分配内存）与宿主机总内存两者。
-// 实测教训：只按 cgroup 小配额保守分档（低 GOMEMLIMIT + GOMAXPROCS=1）会让 GC 更频繁、
-// 并行度不足，YouTube 4K 码率明显下降；旧版按宿主机分档性能更好但有 OOM 风险。
-// 现在采用性能优先的混合分档：知道面板配额时按配额给足软上限与并行度（GOMEMLIMIT 是软上限，
-// 实际 RSS 通常远低于上限），读不到配额时完全沿用旧版宿主机分档。
 function detectMemoryMB() {
   const hostMB = Math.round(os.totalmem() / 1024 / 1024);
   let limitMB = null;
@@ -236,13 +203,10 @@ if (!UUID) {
 }
 UUID = UUID.toLowerCase();
 
-const XHTTP_PATH = `/${UUID}-xhttp`;          // Argo 回源路径（保持不变，旧 Argo 链接继续可用）
-const XHTTP_H2_PATH = `/${UUID}-xh2`;         // xHTTP-H2 直连路径（同参考 sh 的 uuid-xh2）
-const XHTTP_H3_PATH = `/${UUID}-xh3`;         // xHTTP-H3 直连路径（同参考 sh 的 uuid-xh3）
+const XHTTP_PATH = `/${UUID}-xhttp`;          
+const XHTTP_H2_PATH = `/${UUID}-xh2`;         
+const XHTTP_H3_PATH = `/${UUID}-xh3`;         
 
-// Naive 凭据：不再支持自定义，自动随机生成 32 位十六进制用户名 + 64 位十六进制密码，
-// 以 "用户名:密码" 形式持久化到 .tmp/naive_uuid.txt，重启后保持不变（旧链接继续可用）。
-// 旧版本生成的 16 位凭据会在首次启动新版时自动升级为新格式，升级后需重新导入订阅。
 function getNaiveCredential() {
   let stored = "";
   if (fs.existsSync(naiveUuidFilePath)) {
@@ -293,11 +257,6 @@ function formatHostForLink(host) {
 }
 
 // ==================== 公网 IP 查询 ====================
-// 旧逻辑的问题：翼龙面板注入的 SERVER_IP 经常是分配地址 0.0.0.0（或内网 IP），
-// 旧代码不校验就直接把它写进节点链接，于是节点地址变成 0.0.0.0；
-// 且只查两个 IP 回显服务，面板网络拦截其中域名时就查不到。
-// 新逻辑：手动 PUBLIC_IP > 面板 SERVER_IP（仅当它是公网 IP 时）> 多个回显服务并行查询
-//（结果必须通过公网 IP 校验）> 本机网卡公网 IP > 已配置的直连域名 > 127.0.0.1 占位并警告。
 function isPublicIP(ip) {
   const value = String(ip || "").trim();
   const version = net.isIP(value);
@@ -391,8 +350,6 @@ function resolvePublicIP() {
   return publicIpResolvePromise;
 }
 
-// 直连节点主机地址：查不到公网 IP 时回退到已配置的直连域名（其 A 记录本就指向本机），
-// 再不行才用 127.0.0.1 占位并明确警告，绝不生成 0.0.0.0 地址。
 async function getDirectHost() {
   const resolved = await resolvePublicIP();
   if (resolved) {
@@ -429,7 +386,6 @@ const acmeAccountKeyPath = path.join(FILE_PATH, "acme_account.key");
 const singboxVersionFilePath = path.join(FILE_PATH, "singbox.version");
 const xrayVersionFilePath = path.join(FILE_PATH, "xray.version");
 
-// 架构映射：翼龙面板多为 amd64/arm64，32 位 arm 必须选 arm32 包，选错包二进制无法执行
 const archMap = {
   x64: { singbox: "amd64", xray: "64", cloudflared: "amd64" },
   arm64: { singbox: "arm64", xray: "arm64-v8a", cloudflared: "arm64" },
@@ -437,15 +393,8 @@ const archMap = {
   arm: { singbox: "armv7", xray: "arm32-v7a", cloudflared: "arm" }
 };
 const arch = archMap[os.arch()] || archMap.x64;
-// Xray 使用 latest：每次进程启动时检查 GitHub 最新稳定版，有新版才下载；
-// 新版先通过配置检查才替换旧版，检查失败或新版启动即崩溃时自动回退旧版（见 ensureXrayLatest）。
-// 仅当 latest 完全下载不到且本地无可用二进制时，才回退到下面这个固定版本；
-// 基线选 v26.10.31（已修复此前漏洞的版本），不再退回有漏洞的旧版。
 const XRAY_FALLBACK_VER = "26.10.31";
-// GitHub 下载代理（易分享 easysharing）：核心下载优先直连，失败自动切换代理；环境变量 GITHUB_PROXY 留空字符串可禁用
-const GITHUB_PROXY = process.env.GITHUB_PROXY === undefined ? "https://ess.ieshare.workers.dev/" : process.env.GITHUB_PROXY;
-// Naive 的 quic_congestion_control 需要 sing-box 1.13+（同参考 sh），故由 1.11.4 升级并固定版本；
-// 下方 DNS 配置已同步迁移到 1.12+ 新格式（1.14 已移除旧格式）。
+const GITHUB_PROXY = process.env.GITHUB_PROXY === undefined ? "https://ess.ieshare.workers.dev/" : process.env.GITHUB_PROXY;）。
 const SINGBOX_VER = "1.14.4";
 
 const singboxUrl = `https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VER}/sing-box-${SINGBOX_VER}-linux-${arch.singbox}.tar.gz`;
@@ -459,8 +408,6 @@ let webProc = null;
 let botProc = null;
 let isExiting = false;
 
-// 下载加固（翼龙面板网络常有 GitHub 重定向慢、连接挂死、下载截断）：
-// 跟随重定向、30 秒无数据超时、校验 Content-Length 完整性，失败自动重试 3 次。
 function downloadFileOnce(urlStr, targetPath, redirectLeft) {
   return new Promise((resolve, reject) => {
     const client = urlStr.startsWith("https") ? https : http;
@@ -513,8 +460,6 @@ async function downloadFile(urlStr, targetPath, maxAttempts = 3) {
   throw lastError;
 }
 
-// 核心下载：优先直连 GitHub，直连失败自动切换 Cloudflare Workers 代理（GITHUB_PROXY + 原始 URL）。
-// 翼龙面板直连 GitHub 经常超时/被拦截，核心下不下来会导致所有节点 -1，代理是关键保险。
 async function downloadCoreFile(urlStr, targetPath, label) {
   try {
     await downloadFile(urlStr, targetPath, 2);
@@ -530,10 +475,6 @@ async function downloadCoreFile(urlStr, targetPath, label) {
 }
 
 // ==================== 域名证书：Cloudflare DNS-01 + Let's Encrypt ====================
-// 参考 sh 使用 acme.sh --issue --dns dns_cf；翼龙面板无 root/cron/systemd，
-// 这里用 Node 内置 https/crypto 实现同一条 DNS-01 流程（不依赖 curl/acme.sh），
-// 证书缓存到 FILE_PATH/certs/<域名>/，xHTTP 与 Naive 填同一域名时自动共用同一张证书。
-
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const b64url = (buf) => Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
@@ -723,7 +664,6 @@ async function issueDomainCertViaDns01(domain, apiToken, destCertPath, destKeyPa
       });
       txtRecordId = created && created.id ? created.id : null;
     } catch (e) {
-      // 同名同值 TXT 已存在（例如上次异常退出残留）时复用现有记录
       const existing = await cloudflareApi(apiToken, "GET",
         `/zones/${zoneId}/dns_records?type=TXT&name=${encodeURIComponent(recordName)}&per_page=100`);
       const match = (Array.isArray(existing) ? existing : []).find((r) => String(r.content || "").replace(/"/g, "") === txtValue);
@@ -822,7 +762,6 @@ function inspectDomainCert(domain, certFile, keyFile) {
   }
 }
 
-// 已启用域名证书登记表：domain -> { apiToken, certPath, keyPath, services:Set<"singbox"|"xray"> }
 const domainCertRegistry = new Map();
 
 async function ensureDomainCert(domain, apiToken, service) {
@@ -894,7 +833,6 @@ function startCertRenewalTimer() {
   if (timer.unref) timer.unref();
 }
 
-// 启动前先做一次配置检查，失败原因直接打到面板日志，避免进程静默退出只剩 exit code
 function validateCoreConfig(binary, args, label) {
   return new Promise((resolve) => {
     execFile(binary, args, { timeout: 10000 }, (err, stdout, stderr) => {
@@ -907,7 +845,6 @@ function validateCoreConfig(binary, args, label) {
   });
 }
 
-// 转发核心进程 stderr 的前 20 行到面板日志，便于定位绑定失败/配置错误，之后丢弃避免刷屏
 function forwardProcessStderr(proc, label) {
   if (!proc || !proc.stderr) return;
   let lines = 0;
@@ -930,8 +867,7 @@ function forwardProcessStderr(proc, label) {
 async function startSingBox() {
   if (isExiting) return;
   try {
-    // 版本标记：旧面板残留的 1.11.4 二进制不支持 Naive 的新字段与新 DNS 格式，
-    // 标记缺失或版本不一致时自动重新下载固定版本，之后重启不再重复下载。
+   
     let installedVersion = "";
     try { installedVersion = fs.readFileSync(singboxVersionFilePath, "utf-8").trim(); } catch (e) {}
     if (!fs.existsSync(singboxPath) || installedVersion !== SINGBOX_VER) {
@@ -966,8 +902,6 @@ async function startSingBox() {
   }
 }
 
-// 查询 Xray 最新稳定版号：走 releases/latest 的重定向，不用 api.github.com（共享 IP 易被限流）；
-// 直连查询失败时走 GITHUB_PROXY 代理查询（代理会跟随重定向返回页面，从页面内容解析版本号）。
 function fetchLatestXrayVersionOnce(urlStr, parseBody) {
   return new Promise((resolve, reject) => {
     const req = https.get(urlStr, {
@@ -1010,11 +944,9 @@ async function fetchLatestXrayVersion() {
   }
 }
 
-// 下载并解压 Xray 到 destPath，返回是否通过当前配置的启动前检查
 async function installXrayBinary(zipUrl, destPath) {
   const tempZip = path.join(FILE_PATH, "xray.zip");
   await downloadCoreFile(zipUrl, tempZip, "Xray");
-  // 校验下载物确实是 zip（面板网络拦截时可能下到 HTML 错误页，解压才会发现就太晚了）
   const zipHead = Buffer.alloc(2);
   const zipFd = fs.openSync(tempZip, "r");
   fs.readSync(zipFd, zipHead, 0, 2, 0);
@@ -1061,7 +993,6 @@ except Exception as e:
   if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
   fs.renameSync(extractedPath, destPath);
   fs.chmodSync(destPath, 0o775);
-  // 先确认二进制能在本机架构上执行（选错架构包会在这里暴露，而不是启动后反复崩溃）
   try {
     const versionOut = execFileSync(destPath, ["version"], { timeout: 10000 }).toString().split("\n")[0];
     log(`[Xray] 二进制验证通过: ${versionOut}`);
@@ -1075,9 +1006,6 @@ let xrayUpdateChecked = false;
 let xrayRolledBack = false;
 let webStartedAt = 0;
 
-// Xray latest 策略：启动时检查一次最新版；有新版则下载到临时文件并先做配置检查，
-// 通过才替换（旧版备份为 web.bak），失败则继续用旧版。查不到最新版时直接用现有二进制，
-// 本地无二进制时走 latest 直链，再失败才回退固定版本。避免 latest 兼容问题把节点打挂。
 async function ensureXrayLatest() {
   const hasBinary = fs.existsSync(webPath);
   if (xrayUpdateChecked && hasBinary) return;
@@ -1148,7 +1076,7 @@ async function startXray() {
 
     webProc.on("exit", (code, signal) => {
       if (isExiting) return;
-      // latest 新版启动 15 秒内非正常退出且有旧版备份时，自动回退旧版，避免兼容问题反复崩溃
+
       const backupPath = `${webPath}.bak`;
       if (!xrayRolledBack && code && Date.now() - webStartedAt < 15000 && fs.existsSync(backupPath)) {
         xrayRolledBack = true;
@@ -1268,8 +1196,6 @@ async function main() {
     process.exit(0);
   }
 
-  // 端口冲突检查：TCP 与 UDP 可同号，同协议同号冲突时后者退出部署。
-  // 顺位：1. NaiveProxy 2. xHTTP 3. TUIC，先填先得；Argo 回源是本地端口，不参与抢占。
   const usedListeners = new Map();
   const claimListener = (port, protocol, label) => {
     if (!port) return null;
@@ -1290,7 +1216,6 @@ async function main() {
   enableXhttpDirect = Boolean(xhttpH2Port || xhttpH3Port);
   enableNaive = Boolean(naiveH2Port || naiveH3Port);
 
-  // 启动摘要：直接在日志里看清每个协议最终是否启用、监听哪个端口，便于排查"只生成 H2"类问题
   const fmtListener = (port, protocol) => port ? `${port}/${protocol}` : "off";
   log(`[变量] TUIC=${fmtListener(enableTuic ? tuicPort : null, "udp")} xHTTP-H2=${fmtListener(xhttpH2Port, "tcp")} xHTTP-H3=${fmtListener(xhttpH3Port, "udp")} Naive-H2=${fmtListener(naiveH2Port, "tcp")} Naive-H3=${fmtListener(naiveH3Port, "udp")} Argo=${enableArgoFixed ? `${argoPort}/tcp(回源)` : "off"}`);
 
@@ -1301,9 +1226,6 @@ async function main() {
     try { execSync(`fuser -k -9 ${port}/${protocol}`, { stdio: "ignore" }); } catch (e) {}
   }
 
-  // ---- 证书决策（统一逻辑，CF_API_TOKEN 顶部填一次三协议复用）----
-  // TUIC/xHTTP：填了端口但域名/API 缺任一 = 自签证书版；端口+域名+API 齐全 = 域名证书版（失败回退自签）。
-  // Naive：端口/域名/API 缺任一 = 不部署；齐全才部署，证书失败只跳过 Naive。
   const cfApiToken = cleanSecret(CF_API_TOKEN);
   const resolveDirectCert = async (label, domainRaw, service, selfSignedSni) => {
     const domain = normalizeDomain(domainRaw);
@@ -1367,10 +1289,8 @@ async function main() {
 
   let globalLinks = [];
 
-  // 最终部署摘要（证书决策后）：日志里一眼看清哪些协议真正部署了，避免节点 -1 时无从排查
   log(`[部署] TUIC=${enableTuic && tuicCert ? `${tuicPort}/udp(${tuicCert.insecure === "0" ? "域名证书" : "自签"})` : "off"} xHTTP-H2=${enableXhttpDirect && xhttpH2Port ? `${xhttpH2Port}/tcp` : "off"} xHTTP-H3=${enableXhttpDirect && xhttpH3Port ? `${xhttpH3Port}/udp` : "off"}${enableXhttpDirect && xhttpCert ? `(${xhttpCert.insecure === "0" ? "域名证书" : "自签"})` : ""} Naive-H2=${enableNaive && naiveH2Port ? `${naiveH2Port}/tcp` : "off"} Naive-H3=${enableNaive && naiveH3Port ? `${naiveH3Port}/udp` : "off"} Argo=${enableArgoFixed ? "on" : "off"}`);
 
-  // ---- Sing-box：TUIC 与 Naive 共用同一进程/配置（节省面板内存）----
   const singboxInbounds = [];
 
   if (enableTuic && tuicCert) {
@@ -1460,7 +1380,6 @@ async function main() {
     await startSingBox();
   }
 
-  // ---- Xray：xHTTP 直连与 Argo 回源共用同一进程/配置（节省面板内存）----
   const xrayInbounds = [];
 
   if (enableXhttpDirect && xhttpCert) {
@@ -1538,17 +1457,17 @@ async function main() {
   // ---- 节点链接（顺序：TUIC / xHTTP 直连 / Naive / Argo）----
   if (enableTuic && tuicCert) {
     const tuicHost = tuicCert.host || formatHostForLink(await getDirectHost());
-    const directTuic = `tuic://${UUID}:${TUIC_PASSWORD}@${tuicHost}:${tuicPort}?sni=${tuicCert.sni}&alpn=h3&congestion_control=bbr&allowInsecure=${tuicCert.insecure}#TUIC_easyshare`;
+    const directTuic = `tuic://${UUID}:${TUIC_PASSWORD}@${tuicHost}:${tuicPort}?sni=${tuicCert.sni}&alpn=h3&congestion_control=bbr&allowInsecure=${tuicCert.insecure}#TUIC_ESS`;
     globalLinks.push(directTuic);
   }
 
   if (enableXhttpDirect && xhttpCert) {
     const xhttpHost = xhttpCert.host || formatHostForLink(await getDirectHost());
     if (xhttpH2Port) {
-      globalLinks.push(`vless://${UUID}@${xhttpHost}:${xhttpH2Port}?encryption=none&security=tls&sni=${xhttpCert.sni}&alpn=h2&fp=chrome&type=xhttp&mode=auto&path=${encodeURIComponent(XHTTP_H2_PATH)}&allowInsecure=${xhttpCert.insecure}#XHTTP-H2_easyshare`);
+      globalLinks.push(`vless://${UUID}@${xhttpHost}:${xhttpH2Port}?encryption=none&security=tls&sni=${xhttpCert.sni}&alpn=h2&fp=chrome&type=xhttp&mode=auto&path=${encodeURIComponent(XHTTP_H2_PATH)}&allowInsecure=${xhttpCert.insecure}#H2-XHTTP_ESS`);
     }
     if (xhttpH3Port) {
-      globalLinks.push(`vless://${UUID}@${xhttpHost}:${xhttpH3Port}?encryption=none&security=tls&sni=${xhttpCert.sni}&alpn=h3&fp=chrome&type=xhttp&mode=auto&path=${encodeURIComponent(XHTTP_H3_PATH)}&allowInsecure=${xhttpCert.insecure}#XHTTP-H3_easyshare`);
+      globalLinks.push(`vless://${UUID}@${xhttpHost}:${xhttpH3Port}?encryption=none&security=tls&sni=${xhttpCert.sni}&alpn=h3&fp=chrome&type=xhttp&mode=auto&path=${encodeURIComponent(XHTTP_H3_PATH)}&allowInsecure=${xhttpCert.insecure}#H3-XHTTP_ESS`);
     }
   }
 
@@ -1556,16 +1475,16 @@ async function main() {
     const naiveUser = encodeURIComponent(naiveCredential.username);
     const naivePass = encodeURIComponent(naiveCredential.password);
     if (naiveH2Port) {
-      globalLinks.push(`naive+https://${naiveUser}:${naivePass}@${naiveDomain}:${naiveH2Port}?security=tls&sni=${naiveDomain}#Naive-H2_easyshare`);
+      globalLinks.push(`naive+https://${naiveUser}:${naivePass}@${naiveDomain}:${naiveH2Port}?security=tls&sni=${naiveDomain}#H2-Naive_ESS`);
     }
     if (naiveH3Port) {
-      globalLinks.push(`naive+quic://${naiveUser}:${naivePass}@${naiveDomain}:${naiveH3Port}?congestion_control=bbr&security=tls&sni=${naiveDomain}#Naive-H3_easyshare`);
+      globalLinks.push(`naive+quic://${naiveUser}:${naivePass}@${naiveDomain}:${naiveH3Port}?congestion_control=bbr&security=tls&sni=${naiveDomain}#H3-Naive_ESS`);
     }
   }
 
   if (enableArgoFixed) {
-    const argoLinkH2 = `vless://${UUID}@${CFIP}:${CFPORT}?encryption=none&security=tls&alpn=h2&sni=${domainTrim}&fp=chrome&type=xhttp&mode=auto&host=${domainTrim}&path=${encodeURIComponent(XHTTP_PATH)}#h2_argo_easyshare`;
-    const argoLinkH3 = `vless://${UUID}@${CFIP}:${CFPORT}?encryption=none&security=tls&alpn=h3&sni=${domainTrim}&fp=chrome&type=xhttp&mode=auto&host=${domainTrim}&path=${encodeURIComponent(XHTTP_PATH)}#h3_argo_easyshare`;
+    const argoLinkH2 = `vless://${UUID}@${CFIP}:${CFPORT}?encryption=none&security=tls&alpn=h2&sni=${domainTrim}&fp=chrome&type=xhttp&mode=auto&host=${domainTrim}&path=${encodeURIComponent(XHTTP_PATH)}#H2-Argo_ESS`;
+    const argoLinkH3 = `vless://${UUID}@${CFIP}:${CFPORT}?encryption=none&security=tls&alpn=h3&sni=${domainTrim}&fp=chrome&type=xhttp&mode=auto&host=${domainTrim}&path=${encodeURIComponent(XHTTP_PATH)}#H3-Argo_ESS`;
     globalLinks.push(argoLinkH2);
     globalLinks.push(argoLinkH3);
   }
