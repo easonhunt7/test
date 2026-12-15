@@ -4,44 +4,36 @@
 
 // ========= NaiveProxy / xHTTP / TUIC / xHTTP 固定隧道 变量设置 =========
 
-const CF_API_TOKEN = process.env.CF_API_TOKEN || "";                                  // Cloudflare API（只填一次，Naiveproxy/xHTTP/TUIC 可共用）
+const CF_API_TOKEN = process.env.CF_API_TOKEN || "";                                  // Cloudflare API（只填一次，NaiveProxy/xHTTP/TUIC 可共用）
 
 const NAIVE_H2_PORT = process.env.NAIVE_H2_PORT || "";                                // NaiveProxy 直连 TCP 端口（留空=不部署）
 const NAIVE_H3_PORT = process.env.NAIVE_H3_PORT || "";                                // NaiveProxy 直连 UDP 端口（留空=不部署）
 const NAIVE_DOMAIN = process.env.NAIVE_DOMAIN || "";                                  // NaiveProxy 域名（必填项，留空=不部署）
-                                                                                     
+
 const XHTTP_H2_PORT = process.env.XHTTP_H2_PORT || "";                                // xHTTP 直连 TCP 端口（留空=不部署）
 const XHTTP_H3_PORT = process.env.XHTTP_H3_PORT || "";                                // xHTTP 直连 UDP 端口（留空=不部署）
 const XHTTP_DOMAIN = process.env.XHTTP_DOMAIN || "";                                  // xHTTP 域名（填入=使用域名证书；留空=使用自签证书）
 
 const TUIC_PORT = process.env.TUIC_PORT || "";                                        // TUIC 直连 UDP 端口（留空=不部署）
 const TUIC_DOMAIN = process.env.TUIC_DOMAIN || "";                                    // TUIC 域名（填入=使用域名证书；留空=使用自签证书）
-                                                                                    
+
 // ----------------- Argo 固定隧道 -----------------
+
 const ARGO_PORT = process.env.ARGO_PORT || "8001";                                    // 固定隧道回源端口（与服务URL端口一致 http://127.0.0.1:8001 不能与面板公网端口相同）
 
 const ARGO_DOMAIN = process.env.ARGO_DOMAIN || "";                                    // 固定隧道域名（必须与 PORT/AUTH 同时具备才部署）
 
 const ARGO_AUTH = process.env.ARGO_AUTH || "";                                        // 固定隧道 Token（必须与 PORT/DOMAIN 同时具备才部署）
 
-const ARGO_PROTOCOL = process.env.ARGO_PROTOCOL || "quic";                            // http2 或 quic（http2=稳定+低占用 ；quic=响应快+占用略高）
+const ARGO_PROTOCOL = process.env.ARGO_PROTOCOL || "http2";                           // http2 或 quic（http2=稳定+低占用 ；quic=响应快+占用略高）
 
-const ARGO_CONNECTIONS = process.env.ARGO_CONNECTIONS || "1";                         // 隧道连接数量 （建议http2≤4 ；quic=1）
+const ARGO_CONNECTIONS = process.env.ARGO_CONNECTIONS || "4";                         // 隧道连接数量 （建议http2≤4 ；quic=1）
 
 const CFIP = process.env.CFIP || "www.teamviewer.com";                                // 优选域名（备选 www.visa.com.hk  usa.visa.com  www.wto.org  www.shopify.com )
 
 
-// ----- 服务器公网 IP 地址（留空=自动查询） -----
-const PUBLIC_IP = process.env.PUBLIC_IP || "";                                         
-
 // ============================ 变量设置完成 ===============================
 
-const DIRECT_PORT = process.env.DIRECT_PORT || process.env.SERVER_PORT || TUIC_PORT;
-const TUIC_EXPLICITLY_ENABLED = (() => {
-  if (String(process.env.DIRECT_PORT || "").trim() === "0") return false;
-  const raw = String(TUIC_PORT || "").trim();
-  return raw !== "" && raw !== "0";
-})();
 const CFPORT = process.env.CFPORT || 443;
 const FILE_PATH = require("path").resolve(process.env.FILE_PATH || ".tmp");
 const URL_FILE_PATH = require("path").resolve(process.env.URL_FILE_PATH || "sub.txt");
@@ -58,6 +50,13 @@ const readline = require("readline");
 const { spawn, execSync, execFile, execFileSync } = require("child_process");
 
 const log = (msg) => process.stdout.write(msg + "\n");
+
+process.on("uncaughtException", (err) => {
+  try { log(`[警告] 未捕获异常（已忽略，继续运行）: ${err && err.message ? err.message : err}`); } catch (e) {}
+});
+process.on("unhandledRejection", (reason) => {
+  try { log(`[警告] 未处理的 Promise 拒绝（已忽略，继续运行）: ${reason && reason.message ? reason.message : reason}`); } catch (e) {}
+});
 
 const iataMap = {
   HKG: "香港", TPE: "台湾", NRT: "日本", HND: "日本", KIX: "日本",
@@ -92,7 +91,6 @@ const totalMemMB = detectedMemory.limitMB || detectedMemory.hostMB;
 let singboxMemLimit, xrayMemLimit, cloudflaredMemLimit, dynamicGOGC, dynamicProcs;
 
 if (detectedMemory.limitMB) {
-  // 已知面板配额：性能优先分档，给足 GOMEMLIMIT 软上限与 GOMAXPROCS=2，避免 GC 抢 CPU 压低吞吐
   if (totalMemMB <= 160) {
     singboxMemLimit = "32MiB"; xrayMemLimit = "32MiB"; cloudflaredMemLimit = "64MiB";
     dynamicGOGC = "300"; dynamicProcs = "1";
@@ -157,8 +155,6 @@ const GO_BASE_ENV = {
   GOGC: String(dynamicGOGC)
 };
 
-// 内存回收对所有 Go 核心进程统一生效：Sing-box（TUIC/Naive）与 Xray（xHTTP/Argo）
-// 启动时都注入 GOMEMLIMIT（软上限，驱动 GC 主动回收）+ GOGC + madvdontneed（及时把内存还给系统）。
 log(`[内存] 面板配额 ${detectedMemory.limitMB ? `${detectedMemory.limitMB}MB` : "未检测到"}，宿主机 ${detectedMemory.hostMB}MB，按 ${totalMemMB}MB 分档，GOMEMLIMIT: Sing-box=${singboxMemLimit} Xray=${xrayMemLimit} cloudflared=${cloudflaredMemLimit}，GOGC=${dynamicGOGC}，GOMAXPROCS=${dynamicProcs}`);
 
 if (!fs.existsSync(FILE_PATH)) fs.mkdirSync(FILE_PATH, { recursive: true });
@@ -173,8 +169,6 @@ const genUUID = (s) => {
   return `${h.slice(0,8)}-${h.slice(8,12)}-4${h.slice(13,16)}-${(parseInt(h.slice(16,18), 16) & 0x3f | 0x80).toString(16)}${h.slice(18,20)}-${h.slice(20,32)}`;
 };
 
-// TUIC 密码：不再支持自定义，自动随机生成 64 位十六进制并持久化；
-// 旧版本 32 位密码会在首次启动新版时自动升级，升级后旧 TUIC 链接失效，需重新导入订阅。
 let TUIC_PASSWORD = "";
 if (fs.existsSync(tuicPwdFilePath)) {
   TUIC_PASSWORD = fs.readFileSync(tuicPwdFilePath, "utf-8").trim();
@@ -203,9 +197,9 @@ if (!UUID) {
 }
 UUID = UUID.toLowerCase();
 
-const XHTTP_PATH = `/${UUID}-xhttp`;          
-const XHTTP_H2_PATH = `/${UUID}-xh2`;         
-const XHTTP_H3_PATH = `/${UUID}-xh3`;         
+const XHTTP_PATH = `/${UUID}-xhttp`;          // Argo 回源路径（保持不变，旧 Argo 链接继续可用）
+const XHTTP_H2_PATH = `/${UUID}-xh2`;         // xHTTP-H2 直连路径（同参考 sh 的 uuid-xh2）
+const XHTTP_H3_PATH = `/${UUID}-xh3`;         // xHTTP-H3 直连路径（同参考 sh 的 uuid-xh3）
 
 function getNaiveCredential() {
   let stored = "";
@@ -293,22 +287,11 @@ let publicIpResolvePromise = null;
 function resolvePublicIP() {
   if (publicIpResolvePromise) return publicIpResolvePromise;
   publicIpResolvePromise = (async () => {
-    // 1. 手动填写的 PUBLIC_IP：接受公网 IP 或域名，拒绝 0.0.0.0/内网 IP 这类明显错误值
-    const manual = String(PUBLIC_IP || "").trim();
-    if (manual) {
-      if (isPublicIP(manual)) return { host: manual, source: "PUBLIC_IP 手动设置" };
-      const manualDomain = normalizeDomain(manual);
-      if (manualDomain) return { host: manualDomain, source: "PUBLIC_IP 手动设置（域名）" };
-      log(`[警告] PUBLIC_IP="${manual}" 不是有效的公网 IP/域名，已忽略并改为自动查询。`);
-    }
-
-    // 2. 面板注入的 SERVER_IP：只有确实是公网 IP 时才采用，0.0.0.0/内网 IP 直接忽略
     const serverIp = String(process.env.SERVER_IP || "").trim();
     if (serverIp && isPublicIP(serverIp)) {
       return { host: serverIp, source: "面板 SERVER_IP" };
     }
 
-    // 3. 多个 IP 回显服务并行查询，第一个返回合法公网 IP 的胜出
     const echoUrls = [
       "https://api.ipify.org",
       "https://ipv4.icanhazip.com",
@@ -334,7 +317,6 @@ function resolvePublicIP() {
       return { host: ip, source: "自动查询" };
     } catch (e) {}
 
-    // 4. 本机网卡上的公网 IP（无 NAT 的面板可能直接把公网 IP 分配到容器网卡）
     try {
       for (const addrs of Object.values(os.networkInterfaces())) {
         for (const addr of addrs || []) {
@@ -361,7 +343,7 @@ async function getDirectHost() {
     log(`[警告] 公网 IP 自动查询失败，节点地址回退使用直连域名 ${fallbackDomain}。`);
     return fallbackDomain;
   }
-  log("[警告] 公网 IP 自动查询失败且未配置直连域名，节点地址暂用 127.0.0.1 占位，请在置顶变量 PUBLIC_IP 手动填写服务器公网 IP 后重启。");
+  log("[警告] 公网 IP 自动查询失败且未配置直连域名，节点地址暂用 127.0.0.1 占位，请检查面板网络后重启。");
   return "127.0.0.1";
 }
 
@@ -394,10 +376,10 @@ const archMap = {
 };
 const arch = archMap[os.arch()] || archMap.x64;
 const XRAY_FALLBACK_VER = "26.10.31";
-const GITHUB_PROXY = process.env.GITHUB_PROXY === undefined ? "https://ess.ieshare.workers.dev/" : process.env.GITHUB_PROXY;）。
-const SINGBOX_VER = "1.14.4";
+const GITHUB_PROXY = process.env.GITHUB_PROXY === undefined ? "https://ess.ieshare.workers.dev/" : process.env.GITHUB_PROXY;
+const SINGBOX_FALLBACK_VER = "1.14.4";
 
-const singboxUrl = `https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VER}/sing-box-${SINGBOX_VER}-linux-${arch.singbox}.tar.gz`;
+const singboxUrlFor = (version) => `https://github.com/SagerNet/sing-box/releases/download/v${version}/sing-box-${version}-linux-${arch.singbox}.tar.gz`;
 const xrayZipUrlFor = (version) => version === "latest"
   ? `https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-${arch.xray}.zip`
   : `https://github.com/XTLS/Xray-core/releases/download/v${version}/Xray-linux-${arch.xray}.zip`;
@@ -475,6 +457,7 @@ async function downloadCoreFile(urlStr, targetPath, label) {
 }
 
 // ==================== 域名证书：Cloudflare DNS-01 + Let's Encrypt ====================
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const b64url = (buf) => Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
@@ -572,7 +555,6 @@ function loadOrCreateAcmeAccountKey() {
 }
 
 async function issueDomainCertViaDns01(domain, apiToken, destCertPath, destKeyPath) {
-  // 先校验 Cloudflare Token 与 Zone，失败时不创建无意义的 ACME 订单
   const zoneId = await findCloudflareZoneId(apiToken, domain);
   const accountKey = loadOrCreateAcmeAccountKey();
   const accountJwk = crypto.createPublicKey(accountKey).export({ format: "jwk" });
@@ -812,7 +794,6 @@ function startCertRenewalTimer() {
         try {
           const result = await ensureDomainCert(domain, entry.apiToken, null);
           if (result.issued) {
-            // 证书文件已更新，重启使用它的进程以加载新证书（退出处理会自动拉起）
             if (entry.services.has("singbox") && singboxProc) {
               log("[证书] 重启 Sing-box 以加载新证书...");
               try { singboxProc.kill("SIGKILL"); } catch (e) {}
@@ -864,25 +845,93 @@ function forwardProcessStderr(proc, label) {
   });
 }
 
+async function installSingBoxBinary(version, destPath) {
+  const tempTar = path.join(FILE_PATH, "singbox.tar.gz");
+  await downloadCoreFile(singboxUrlFor(version), tempTar, "Sing-box");
+  execSync(`tar -xzf "${tempTar}" -C "${FILE_PATH}" --wildcards "*/sing-box" --strip-components=1 || tar -xzf "${tempTar}" -C "${FILE_PATH}" sing-box`);
+  const extractedPath = path.join(FILE_PATH, "sing-box");
+  try { fs.unlinkSync(tempTar); } catch (e) {}
+  if (!fs.existsSync(extractedPath)) {
+    throw new Error("Sing-box 解压执行完毕，但未在目录中找到目标二进制文件。");
+  }
+  if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+  fs.renameSync(extractedPath, destPath);
+  fs.chmodSync(destPath, 0o775);
+  try {
+    const versionOut = execFileSync(destPath, ["version"], { timeout: 10000 }).toString().split("\n")[0];
+    log(`[Sing-box] 二进制验证通过: ${versionOut}`);
+  } catch (e) {
+    throw new Error(`Sing-box 二进制无法在本机执行（架构 ${os.arch()}）: ${e.message}`);
+  }
+  return validateCoreConfig(destPath, ["check", "-c", singboxConfigPath], "Sing-box");
+}
+
+let singboxUpdateChecked = false;
+let singboxRolledBack = false;
+let singboxStartedAt = 0;
+
+async function ensureSingBoxLatest() {
+  const hasBinary = fs.existsSync(singboxPath);
+  if (singboxUpdateChecked && hasBinary) return;
+  singboxUpdateChecked = true;
+
+  let installedVersion = "";
+  try { installedVersion = fs.readFileSync(singboxVersionFilePath, "utf-8").trim(); } catch (e) {}
+
+  let latestVersion = null;
+  try {
+    latestVersion = await fetchLatestVersion("SagerNet/sing-box", "Sing-box");
+  } catch (e) {
+    log(`[Sing-box] 查询最新版失败（${e.message}），${hasBinary ? `继续使用现有版本 ${installedVersion || "(未知)"}` : `改用固定版本 v${SINGBOX_FALLBACK_VER}`}。`);
+  }
+
+  if (hasBinary && latestVersion && installedVersion === latestVersion) {
+    log(`[Sing-box] 已是最新版 v${latestVersion}。`);
+    return;
+  }
+
+  const targetVersion = latestVersion || SINGBOX_FALLBACK_VER;
+  const tempBinaryPath = `${singboxPath}.new`;
+  try {
+    log(`正在下载 Sing-box v${targetVersion}...`);
+    const configOk = await installSingBoxBinary(targetVersion, tempBinaryPath);
+    if (!configOk) {
+      try { fs.unlinkSync(tempBinaryPath); } catch (e) {}
+      if (hasBinary) {
+        log(`[警告] Sing-box v${targetVersion} 未通过配置检查，继续使用现有版本 ${installedVersion || "(未知)"}。`);
+        return;
+      }
+      throw new Error(`Sing-box v${targetVersion} 未通过配置检查且本地无旧版可用`);
+    }
+    if (hasBinary) {
+      try { fs.copyFileSync(singboxPath, `${singboxPath}.bak`); } catch (e) {}
+      try { fs.writeFileSync(`${singboxVersionFilePath}.bak`, installedVersion, "utf-8"); } catch (e) {}
+      fs.unlinkSync(singboxPath);
+    }
+    fs.renameSync(tempBinaryPath, singboxPath);
+    try { fs.writeFileSync(singboxVersionFilePath, targetVersion, "utf-8"); } catch (e) {}
+    log(`[Sing-box] 已更新到 v${targetVersion}。`);
+  } catch (e) {
+    try { fs.unlinkSync(tempBinaryPath); } catch (err) {}
+    if (hasBinary) {
+      log(`[警告] Sing-box 更新失败（${e.message}），继续使用现有版本 ${installedVersion || "(未知)"}。`);
+      return;
+    }
+    if (targetVersion === SINGBOX_FALLBACK_VER) throw e;
+    log(`[警告] Sing-box v${targetVersion} 下载失败（${e.message}），回退固定版本 v${SINGBOX_FALLBACK_VER}...`);
+    await installSingBoxBinary(SINGBOX_FALLBACK_VER, singboxPath);
+    try { fs.writeFileSync(singboxVersionFilePath, SINGBOX_FALLBACK_VER, "utf-8"); } catch (err) {}
+  }
+}
+
 async function startSingBox() {
   if (isExiting) return;
   try {
-   
-    let installedVersion = "";
-    try { installedVersion = fs.readFileSync(singboxVersionFilePath, "utf-8").trim(); } catch (e) {}
-    if (!fs.existsSync(singboxPath) || installedVersion !== SINGBOX_VER) {
-      log(`正在下载 Sing-box v${SINGBOX_VER}...`);
-      const tempTar = path.join(FILE_PATH, "singbox.tar.gz");
-      await downloadCoreFile(singboxUrl, tempTar, "Sing-box");
-      execSync(`tar -xzf "${tempTar}" -C "${FILE_PATH}" --wildcards "*/sing-box" --strip-components=1 || tar -xzf "${tempTar}" -C "${FILE_PATH}" sing-box`);
-      const extractedPath = path.join(FILE_PATH, "sing-box");
-      if (fs.existsSync(extractedPath) && extractedPath !== singboxPath) fs.renameSync(extractedPath, singboxPath);
-      try { fs.unlinkSync(tempTar); } catch (e) {}
-      try { fs.writeFileSync(singboxVersionFilePath, SINGBOX_VER, "utf-8"); } catch (e) {}
-    }
+    await ensureSingBoxLatest();
     fs.chmodSync(singboxPath, 0o775);
     await validateCoreConfig(singboxPath, ["check", "-c", singboxConfigPath], "Sing-box");
 
+    singboxStartedAt = Date.now();
     singboxProc = spawn(singboxPath, ["run", "-c", singboxConfigPath], {
       env: Object.assign({}, GO_BASE_ENV, { GOMEMLIMIT: singboxMemLimit }),
       stdio: ["ignore", "ignore", "pipe"],
@@ -892,7 +941,21 @@ async function startSingBox() {
 
     singboxProc.on("exit", (code) => {
       if (isExiting) return;
-      log(`[警告] Sing-box 意外退出 (code: ${code})，3秒后自动拉起...`);
+      const backupPath = `${singboxPath}.bak`;
+      if (!singboxRolledBack && code && Date.now() - singboxStartedAt < 15000 && fs.existsSync(backupPath)) {
+        singboxRolledBack = true;
+        try {
+          fs.copyFileSync(backupPath, singboxPath);
+          fs.chmodSync(singboxPath, 0o775);
+          const backupVersion = fs.readFileSync(`${singboxVersionFilePath}.bak`, "utf-8").trim();
+          fs.writeFileSync(singboxVersionFilePath, backupVersion, "utf-8");
+          log(`[警告] Sing-box 新版启动后立即退出 (code: ${code})，已自动回退旧版 ${backupVersion ? `v${backupVersion}` : ""}，3秒后拉起...`);
+        } catch (e) {
+          log(`[警告] Sing-box 意外退出 (code: ${code})，回退旧版失败: ${e.message}，3秒后自动拉起...`);
+        }
+      } else {
+        log(`[警告] Sing-box 意外退出 (code: ${code})，3秒后自动拉起...`);
+      }
       setTimeout(() => { startSingBox().catch(e => log(`[保活错误] ${e.message}`)); }, 3000);
     });
 
@@ -902,7 +965,7 @@ async function startSingBox() {
   }
 }
 
-function fetchLatestXrayVersionOnce(urlStr, parseBody) {
+function fetchLatestVersionOnce(urlStr, parseBody, repo) {
   return new Promise((resolve, reject) => {
     const req = https.get(urlStr, {
       headers: { "User-Agent": "Mozilla/5.0" },
@@ -922,7 +985,7 @@ function fetchLatestXrayVersionOnce(urlStr, parseBody) {
       res.setEncoding("utf-8");
       res.on("data", (chunk) => { if (body.length < 512 * 1024) body += chunk; });
       res.on("end", () => {
-        const match = body.match(/\/XTLS\/Xray-core\/releases\/tag\/v([0-9][^/"< ]*)/);
+        const match = body.match(new RegExp(`/${repo}/releases/tag/v([0-9][^/"< ]*)`));
         if (match) resolve(match[1]);
         else reject(new Error(`代理查询无法解析最新版: HTTP ${res.statusCode}`));
       });
@@ -932,15 +995,15 @@ function fetchLatestXrayVersionOnce(urlStr, parseBody) {
   });
 }
 
-async function fetchLatestXrayVersion() {
-  const latestUrl = "https://github.com/XTLS/Xray-core/releases/latest";
+async function fetchLatestVersion(repo, label) {
+  const latestUrl = `https://github.com/${repo}/releases/latest`;
   try {
-    return await fetchLatestXrayVersionOnce(latestUrl, false);
+    return await fetchLatestVersionOnce(latestUrl, false, repo);
   } catch (directError) {
     const proxy = String(GITHUB_PROXY || "").trim();
     if (!proxy) throw directError;
-    log(`[Xray] 直连查询最新版失败（${directError.message}），切换代理查询...`);
-    return fetchLatestXrayVersionOnce((proxy.endsWith("/") ? proxy : `${proxy}/`) + latestUrl, true);
+    log(`[${label}] 直连查询最新版失败（${directError.message}），切换代理查询...`);
+    return fetchLatestVersionOnce((proxy.endsWith("/") ? proxy : `${proxy}/`) + latestUrl, true, repo);
   }
 }
 
@@ -1016,7 +1079,7 @@ async function ensureXrayLatest() {
 
   let latestVersion = null;
   try {
-    latestVersion = await fetchLatestXrayVersion();
+    latestVersion = await fetchLatestVersion("XTLS/Xray-core", "Xray");
   } catch (e) {
     log(`[Xray] 查询最新版失败（${e.message}），${hasBinary ? `继续使用现有版本 ${installedVersion || "(未知)"}` : "改走 latest 直链下载"}。`);
   }
@@ -1076,7 +1139,6 @@ async function startXray() {
 
     webProc.on("exit", (code, signal) => {
       if (isExiting) return;
-
       const backupPath = `${webPath}.bak`;
       if (!xrayRolledBack && code && Date.now() - webStartedAt < 15000 && fs.existsSync(backupPath)) {
         xrayRolledBack = true;
@@ -1175,7 +1237,7 @@ async function main() {
   const domainTrim = ARGO_DOMAIN.trim();
   const authTrim = ARGO_AUTH.trim();
 
-  const tuicPort = TUIC_EXPLICITLY_ENABLED ? parsePort(DIRECT_PORT, "TUIC_PORT") : null;
+  const tuicPort = parsePort(TUIC_PORT, "TUIC_PORT");
   let xhttpH2Port = parsePort(XHTTP_H2_PORT, "XHTTP_H2_PORT");
   let xhttpH3Port = parsePort(XHTTP_H3_PORT, "XHTTP_H3_PORT");
   let naiveH2Port = parsePort(NAIVE_H2_PORT, "NAIVE_H2_PORT");
@@ -1219,7 +1281,11 @@ async function main() {
   const fmtListener = (port, protocol) => port ? `${port}/${protocol}` : "off";
   log(`[变量] TUIC=${fmtListener(enableTuic ? tuicPort : null, "udp")} xHTTP-H2=${fmtListener(xhttpH2Port, "tcp")} xHTTP-H3=${fmtListener(xhttpH3Port, "udp")} Naive-H2=${fmtListener(naiveH2Port, "tcp")} Naive-H3=${fmtListener(naiveH3Port, "udp")} Argo=${enableArgoFixed ? `${argoPort}/tcp(回源)` : "off"}`);
 
-  try { execSync("pkill -9 -f sing-box || pkill -9 -f xray || pkill -9 -f cloudflared", { stdio: "ignore" }); } catch (e) {}
+  for (const coreName of ["singbox", "web", "bot"]) {
+    try {
+      execFileSync("pkill", ["-9", "-f", `${path.join(FILE_PATH, coreName)}( |$)`.replace(/[.*+?^${}()|[\]\\]/g, (c) => (c === "(" || c === ")" || c === "|" || c === "$" ? c : `\\${c}`))], { stdio: "ignore" });
+    } catch (e) {}
+  }
 
   for (const key of usedListeners.keys()) {
     const [protocol, port] = key.split("/");
@@ -1454,7 +1520,6 @@ async function main() {
     await startCloudflared(argoArgs);
   }
 
-  // ---- 节点链接（顺序：TUIC / xHTTP 直连 / Naive / Argo）----
   if (enableTuic && tuicCert) {
     const tuicHost = tuicCert.host || formatHostForLink(await getDirectHost());
     const directTuic = `tuic://${UUID}:${TUIC_PASSWORD}@${tuicHost}:${tuicPort}?sni=${tuicCert.sni}&alpn=h3&congestion_control=bbr&allowInsecure=${tuicCert.insecure}#TUIC_ESS`;
