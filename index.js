@@ -5,25 +5,28 @@
 // ========= Sing-box TUIC/Naive + Xray xHTTP 直连/Argo 固定隧道 变量设置 =========
 
 
-const TUIC_PORT = process.env.TUIC_PORT || "";                                        // TUIC 直连 UDP 端口（留空=不部署 TUIC，SERVER_PORT 不会再自动启用 TUIC；填写后实际监听端口仍按原逻辑优先使用面板 SERVER_PORT）
+// ---- 域名证书共用 API（只填一次，TUIC/xHTTP/Naive 任一协议用域名证书时自动复用）----
+const CF_API_TOKEN = process.env.CF_API_TOKEN || "";
+                                                                                      // Cloudflare API Token（DNS-01 申请证书；需域名所在 Zone 的 DNS 编辑 + Zone 读取权限）
+
+// ---- TUIC 直连（UDP；端口留空=不部署）----
+const TUIC_PORT = process.env.TUIC_PORT || "";                                        // TUIC 直连 UDP 端口（填写后实际监听端口仍按原逻辑优先使用面板 SERVER_PORT）
+const TUIC_DOMAIN = process.env.TUIC_DOMAIN || "";                                    // TUIC 直连域名（与 CF_API_TOKEN 同时具备=域名证书版；缺任一=自签证书版）
+                                                                                      // TUIC 用户名即 UUID（36 位），密码自动随机生成 64 位并持久化到 .tmp/tuic_password.txt，不支持自定义
 
 // ---- xHTTP 直连（H2=TCP，H3=UDP/QUIC；端口留空=不部署对应协议）----
 const XHTTP_H2_PORT = process.env.XHTTP_H2_PORT || "";                                // xHTTP-H2 直连 TCP 端口（须填翼龙面板已分配的端口）
-const XHTTP_H3_PORT = process.env.XHTTP_H3_PORT || "25806";                                // xHTTP-H3 直连 UDP 端口（须填翼龙面板已分配的端口）
-const XHTTP_SELF_SIGNED = process.env.XHTTP_SELF_SIGNED || "false";                   // xHTTP 自签确认：true=确认使用自签证书（allowInsecure=1）；false=不使用自签
-const XHTTP_DOMAIN = process.env.XHTTP_DOMAIN || "";                                  // xHTTP 直连域名（与 XHTTP_API 同时填写时走域名证书模式，优先于自签）
-const XHTTP_API = process.env.XHTTP_API || "";                                        // Cloudflare API Token（DNS-01 申请证书；需该域名所在 Zone 的 DNS 编辑 + Zone 读取权限）
+const XHTTP_H3_PORT = process.env.XHTTP_H3_PORT || "";                                // xHTTP-H3 直连 UDP 端口（须填翼龙面板已分配的端口）
+const XHTTP_DOMAIN = process.env.XHTTP_DOMAIN || "";                                  // xHTTP 直连域名（与 CF_API_TOKEN 同时具备=域名证书版；缺任一=自签证书版）
 
 // ---- NaiveProxy 直连（只有域名证书 + API 模式；H2=TCP，H3=UDP/QUIC）----
-const NAIVE_H2_PORT = process.env.NAIVE_H2_PORT || "26236";                                // Naive-H2 直连 TCP 端口（留空=不部署）
-const NAIVE_H3_PORT = process.env.NAIVE_H3_PORT || "26236";                                // Naive-H3 直连 UDP 端口（留空=不部署）
-const NAIVE_DOMAIN = process.env.NAIVE_DOMAIN || "";                                  // Naive 直连域名（部署 Naive 时必填，A/AAAA 记录需指向本机）
-const NAIVE_API = process.env.NAIVE_API || "";                                        // Cloudflare API Token（DNS-01 申请证书；权限要求同 XHTTP_API）
-const NAIVE_USERNAME = process.env.NAIVE_USERNAME || "";                              // Naive 用户名（留空=自动生成并持久化，与密码相同，同参考 sh 逻辑）
-const NAIVE_PASSWORD = process.env.NAIVE_PASSWORD || "";                              // Naive 密码（留空=自动生成并持久化；只填其一时另一项与之相同）
+const NAIVE_H2_PORT = process.env.NAIVE_H2_PORT || "";                                // Naive-H2 直连 TCP 端口（留空=不部署）
+const NAIVE_H3_PORT = process.env.NAIVE_H3_PORT || "";                                // Naive-H3 直连 UDP 端口（留空=不部署）
+const NAIVE_DOMAIN = process.env.NAIVE_DOMAIN || "";                                  // Naive 直连域名（端口/域名/CF_API_TOKEN 缺任一=不部署 Naive；A/AAAA 记录需指向本机）
+                                                                                      // Naive 用户名/密码不再支持自定义：自动随机生成 32 位用户名 + 64 位密码并持久化到 .tmp/naive_uuid.txt
 
 // ---- Argo 固定隧道（原有逻辑不变）----
-const ARGO_PORT = process.env.ARGO_PORT || "8001";                                    // 固定隧道回源端口（与服务URL端口一致 http://127.0.0.1:8001）
+const ARGO_PORT = process.env.ARGO_PORT || "8001";                                    // 固定隧道回源端口（本地端口，与服务URL端口一致 http://127.0.0.1:8001；不要与面板公网端口重复，重复时改此值并同步 Cloudflare 隧道后台服务地址）
 
 const ARGO_DOMAIN = process.env.ARGO_DOMAIN || "";                                    // 固定隧道域名（必须与 PORT/AUTH 同时具备才部署）
 
@@ -41,12 +44,18 @@ const PUBLIC_IP = process.env.PUBLIC_IP || "";                                  
 // ============================ 变量设置完成 ===============================
 // 说明：
 // 1. 同一数字端口可同时给 TCP 与 UDP 协议使用（例如 TUIC-UDP 与 xHTTP-H2-TCP 同号），
-//    但同为 TCP 或同为 UDP 的两个协议不能同号，冲突时后者会被跳过并在日志中提示。
-// 2. xHTTP 证书优先级：XHTTP_DOMAIN+XHTTP_API 域名证书 > XHTTP_SELF_SIGNED=true 自签证书。
-//    域名证书申请失败时，只有 XHTTP_SELF_SIGNED=true 才会回退自签，否则跳过 xHTTP 直连。
-// 3. Naive 没有自签模式：NAIVE_DOMAIN/NAIVE_API 缺失或证书申请失败时，只跳过 Naive，不影响其他节点。
+//    但同为 TCP 或同为 UDP 的两个协议不能同号。端口按 NaiveProxy > xHTTP > TUIC 的顺序先填先得，
+//    被占用时剩余协议退出部署并在日志中提示。Argo 回源是本地端口，不参与抢占，只需不要与面板公网端口重复。
+// 2. TUIC/xHTTP 证书由 domain+api 控制：端口留空=不部署；填了端口但域名/CF_API_TOKEN 缺任一=自签证书版；
+//    端口+域名+CF_API_TOKEN 齐全=域名证书版，申请失败时回退自签证书版继续部署。
+// 3. Naive 没有自签模式：端口/NAIVE_DOMAIN/CF_API_TOKEN 缺任一或证书申请失败时，只跳过 Naive，不影响其他节点。
 // 4. 域名证书通过 Cloudflare DNS-01（Let's Encrypt）申请并缓存到 FILE_PATH/certs/<域名>/，
 //    有效期剩余 30 天以上时重启直接复用，不会每次重启都重新申请；运行期间每天检查一次续期。
+// 5. Naive 用户名/密码自动随机生成（32 位 + 64 位十六进制）并持久化，不支持自定义；
+//    删除 FILE_PATH/naive_uuid.txt 后重启会重新生成，旧 Naive 链接随之失效。
+// 6. TUIC 用户名为 UUID、密码自动随机生成 64 位并持久化；
+//    TUIC/xHTTP/Naive 填同一域名时共用同一张证书，CF_API_TOKEN 只需在顶部填一次。
+// 7. Sing-box/Xray/cloudflared 核心下载优先直连 GitHub，失败自动切换 GITHUB_PROXY 代理下载。
 
 const DIRECT_PORT = process.env.DIRECT_PORT || process.env.SERVER_PORT || TUIC_PORT;
 // TUIC 开关只看置顶变量 TUIC_PORT 是否填写：
@@ -60,8 +69,10 @@ const TUIC_EXPLICITLY_ENABLED = (() => {
   return raw !== "" && raw !== "0";
 })();
 const CFPORT = process.env.CFPORT || 443;
-const FILE_PATH = process.env.FILE_PATH || ".tmp";
-const URL_FILE_PATH = process.env.URL_FILE_PATH || "sub.txt";
+// FILE_PATH 必须转绝对路径：Xray 按配置文件所在目录解析配置里的相对证书路径，
+// 相对路径 ".tmp" 会被拼成 ".tmp/.tmp/certs/..." 导致证书找不到、配置检查失败。
+const FILE_PATH = require("path").resolve(process.env.FILE_PATH || ".tmp");
+const URL_FILE_PATH = require("path").resolve(process.env.URL_FILE_PATH || "sub.txt");
 
 const http = require("http");
 const https = require("https");
@@ -83,10 +94,58 @@ const iataMap = {
   LHR: "英国", FRA: "德国", CDG: "法国", AMS: "荷兰", HEL: "芬兰"
 };
 
-const totalMemMB = Math.round(os.totalmem() / 1024 / 1024);
+// 内存分档依据：读容器 cgroup 限额（翼龙面板的实际分配内存）与宿主机总内存两者。
+// 实测教训：只按 cgroup 小配额保守分档（低 GOMEMLIMIT + GOMAXPROCS=1）会让 GC 更频繁、
+// 并行度不足，YouTube 4K 码率明显下降；旧版按宿主机分档性能更好但有 OOM 风险。
+// 现在采用性能优先的混合分档：知道面板配额时按配额给足软上限与并行度（GOMEMLIMIT 是软上限，
+// 实际 RSS 通常远低于上限），读不到配额时完全沿用旧版宿主机分档。
+function detectMemoryMB() {
+  const hostMB = Math.round(os.totalmem() / 1024 / 1024);
+  let limitMB = null;
+  try {
+    const constrained = typeof process.constrainedMemory === "function" ? process.constrainedMemory() : 0;
+    if (constrained && constrained > 0) limitMB = Math.round(constrained / 1024 / 1024);
+  } catch (e) {}
+  if (!limitMB) {
+    for (const file of ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"]) {
+      try {
+        const raw = fs.readFileSync(file, "utf-8").trim();
+        const bytes = Number(raw);
+        if (raw !== "max" && Number.isFinite(bytes) && bytes > 0 && bytes < 1024 * 1024 * 1024 * 1024) {
+          limitMB = Math.round(bytes / 1024 / 1024);
+          break;
+        }
+      } catch (e) {}
+    }
+  }
+  return { hostMB, limitMB: limitMB && limitMB < hostMB ? limitMB : null };
+}
+const detectedMemory = detectMemoryMB();
+const totalMemMB = detectedMemory.limitMB || detectedMemory.hostMB;
 let singboxMemLimit, xrayMemLimit, cloudflaredMemLimit, dynamicGOGC, dynamicProcs;
 
-if (totalMemMB <= 160) {
+if (detectedMemory.limitMB) {
+  // 已知面板配额：性能优先分档，给足 GOMEMLIMIT 软上限与 GOMAXPROCS=2，避免 GC 抢 CPU 压低吞吐
+  if (totalMemMB <= 160) {
+    singboxMemLimit = "32MiB"; xrayMemLimit = "32MiB"; cloudflaredMemLimit = "64MiB";
+    dynamicGOGC = "300"; dynamicProcs = "1";
+  } else if (totalMemMB < 256) {
+    singboxMemLimit = "64MiB"; xrayMemLimit = "64MiB"; cloudflaredMemLimit = "96MiB";
+    dynamicGOGC = "250"; dynamicProcs = "2";
+  } else if (totalMemMB < 352) {
+    singboxMemLimit = "96MiB"; xrayMemLimit = "96MiB"; cloudflaredMemLimit = "128MiB";
+    dynamicGOGC = "220"; dynamicProcs = "2";
+  } else if (totalMemMB < 448) {
+    singboxMemLimit = "128MiB"; xrayMemLimit = "128MiB"; cloudflaredMemLimit = "160MiB";
+    dynamicGOGC = "200"; dynamicProcs = "2";
+  } else if (totalMemMB < 576) {
+    singboxMemLimit = "160MiB"; xrayMemLimit = "160MiB"; cloudflaredMemLimit = "224MiB";
+    dynamicGOGC = "200"; dynamicProcs = "2";
+  } else {
+    singboxMemLimit = "200MiB"; xrayMemLimit = "200MiB"; cloudflaredMemLimit = "350MiB";
+    dynamicGOGC = "200"; dynamicProcs = process.env.GOMAXPROCS || "2";
+  }
+} else if (totalMemMB <= 160) {
   singboxMemLimit = "20MiB";
   xrayMemLimit = "20MiB";
   cloudflaredMemLimit = "45MiB";
@@ -131,6 +190,10 @@ const GO_BASE_ENV = {
   GOGC: String(dynamicGOGC)
 };
 
+// 内存回收对所有 Go 核心进程统一生效：Sing-box（TUIC/Naive）与 Xray（xHTTP/Argo）
+// 启动时都注入 GOMEMLIMIT（软上限，驱动 GC 主动回收）+ GOGC + madvdontneed（及时把内存还给系统）。
+log(`[内存] 面板配额 ${detectedMemory.limitMB ? `${detectedMemory.limitMB}MB` : "未检测到"}，宿主机 ${detectedMemory.hostMB}MB，按 ${totalMemMB}MB 分档，GOMEMLIMIT: Sing-box=${singboxMemLimit} Xray=${xrayMemLimit} cloudflared=${cloudflaredMemLimit}，GOGC=${dynamicGOGC}，GOMAXPROCS=${dynamicProcs}`);
+
 if (!fs.existsSync(FILE_PATH)) fs.mkdirSync(FILE_PATH, { recursive: true });
 
 const uuidFilePath = path.join(FILE_PATH, "uuid.txt");
@@ -138,21 +201,25 @@ const tuicPwdFilePath = path.join(FILE_PATH, "tuic_password.txt");
 const naiveUuidFilePath = path.join(FILE_PATH, "naive_uuid.txt");
 const seed = process.env.MACHINE_SEED || os.hostname() || "fixed-seed";
 
-const genPwd = (s) => crypto.createHash("sha256").update(s + "-tuic").digest("hex").slice(0, 32);
 const genUUID = (s) => {
   const h = crypto.createHash("md5").update(s + "-uuid").digest("hex");
   return `${h.slice(0,8)}-${h.slice(8,12)}-4${h.slice(13,16)}-${(parseInt(h.slice(16,18), 16) & 0x3f | 0x80).toString(16)}${h.slice(18,20)}-${h.slice(20,32)}`;
 };
 
-let TUIC_PASSWORD = process.env.TUIC_PASSWORD;
-if (!TUIC_PASSWORD) {
-  if (fs.existsSync(tuicPwdFilePath)) {
-    TUIC_PASSWORD = fs.readFileSync(tuicPwdFilePath, "utf-8").trim();
-  } else {
-    TUIC_PASSWORD = genPwd(seed);
-    try {
-      fs.writeFileSync(tuicPwdFilePath, TUIC_PASSWORD, "utf-8");
-    } catch (e) {}
+// TUIC 密码：不再支持自定义，自动随机生成 64 位十六进制并持久化；
+// 旧版本 32 位密码会在首次启动新版时自动升级，升级后旧 TUIC 链接失效，需重新导入订阅。
+let TUIC_PASSWORD = "";
+if (fs.existsSync(tuicPwdFilePath)) {
+  TUIC_PASSWORD = fs.readFileSync(tuicPwdFilePath, "utf-8").trim();
+}
+if (!/^[0-9a-f]{64}$/.test(TUIC_PASSWORD)) {
+  const hadOldPassword = Boolean(TUIC_PASSWORD);
+  TUIC_PASSWORD = crypto.randomBytes(32).toString("hex");
+  try {
+    fs.writeFileSync(tuicPwdFilePath, TUIC_PASSWORD, { encoding: "utf-8", mode: 0o600 });
+  } catch (e) {}
+  if (hadOldPassword) {
+    log("[初始化] TUIC 密码已升级为随机 64 位，旧 TUIC 链接失效，请重新导入订阅。");
   }
 }
 
@@ -173,22 +240,27 @@ const XHTTP_PATH = `/${UUID}-xhttp`;          // Argo 回源路径（保持不�
 const XHTTP_H2_PATH = `/${UUID}-xh2`;         // xHTTP-H2 直连路径（同参考 sh 的 uuid-xh2）
 const XHTTP_H3_PATH = `/${UUID}-xh3`;         // xHTTP-H3 直连路径（同参考 sh 的 uuid-xh3）
 
-// Naive 凭据：同参考 sh，用户名=密码=16 位十六进制并持久化；也可用 NAIVE_USERNAME/NAIVE_PASSWORD 覆盖
+// Naive 凭据：不再支持自定义，自动随机生成 32 位十六进制用户名 + 64 位十六进制密码，
+// 以 "用户名:密码" 形式持久化到 .tmp/naive_uuid.txt，重启后保持不变（旧链接继续可用）。
+// 旧版本生成的 16 位凭据会在首次启动新版时自动升级为新格式，升级后需重新导入订阅。
 function getNaiveCredential() {
-  const user = String(NAIVE_USERNAME || "").trim();
-  const pass = String(NAIVE_PASSWORD || "").trim();
-  if (user || pass) {
-    return { username: user || pass, password: pass || user };
-  }
-  let naiveUuid = "";
+  let stored = "";
   if (fs.existsSync(naiveUuidFilePath)) {
-    naiveUuid = fs.readFileSync(naiveUuidFilePath, "utf-8").trim();
+    stored = fs.readFileSync(naiveUuidFilePath, "utf-8").trim();
   }
-  if (!naiveUuid) {
-    naiveUuid = crypto.createHash("sha256").update(seed + "-naive").digest("hex").slice(0, 16);
-    try { fs.writeFileSync(naiveUuidFilePath, naiveUuid, "utf-8"); } catch (e) {}
+  const match = stored.match(/^([0-9a-f]{32}):([0-9a-f]{64})$/);
+  if (match) {
+    return { username: match[1], password: match[2] };
   }
-  return { username: naiveUuid, password: naiveUuid };
+  const username = crypto.randomBytes(16).toString("hex");   // 32 位
+  const password = crypto.randomBytes(32).toString("hex");   // 64 位
+  try {
+    fs.writeFileSync(naiveUuidFilePath, `${username}:${password}`, { encoding: "utf-8", mode: 0o600 });
+  } catch (e) {}
+  if (stored) {
+    log("[初始化] Naive 凭据已升级为随机 32 位用户名 + 64 位密码，旧 Naive 链接失效，请重新导入订阅。");
+  }
+  return { username, password };
 }
 
 function parsePort(value, label) {
@@ -200,10 +272,6 @@ function parsePort(value, label) {
     return null;
   }
   return port;
-}
-
-function parseBool(value) {
-  return ["true", "1", "yes", "on"].includes(String(value || "").trim().toLowerCase());
 }
 
 function normalizeDomain(value) {
@@ -331,7 +399,7 @@ async function getDirectHost() {
     log(`[网络] 直连节点地址: ${resolved.host}（来源: ${resolved.source}）`);
     return resolved.host;
   }
-  const fallbackDomain = normalizeDomain(XHTTP_DOMAIN) || normalizeDomain(NAIVE_DOMAIN);
+  const fallbackDomain = normalizeDomain(TUIC_DOMAIN) || normalizeDomain(XHTTP_DOMAIN) || normalizeDomain(NAIVE_DOMAIN);
   if (fallbackDomain) {
     log(`[警告] 公网 IP 自动查询失败，节点地址回退使用直连域名 ${fallbackDomain}。`);
     return fallbackDomain;
@@ -359,40 +427,106 @@ const keyPath = path.join(FILE_PATH, "private.key");
 const certsDir = path.join(FILE_PATH, "certs");
 const acmeAccountKeyPath = path.join(FILE_PATH, "acme_account.key");
 const singboxVersionFilePath = path.join(FILE_PATH, "singbox.version");
+const xrayVersionFilePath = path.join(FILE_PATH, "xray.version");
 
-const isArm = ["arm", "arm64", "aarch64"].includes(os.arch());
-const XRAY_VER = "25.1.30";
+// 架构映射：翼龙面板多为 amd64/arm64，32 位 arm 必须选 arm32 包，选错包二进制无法执行
+const archMap = {
+  x64: { singbox: "amd64", xray: "64", cloudflared: "amd64" },
+  arm64: { singbox: "arm64", xray: "arm64-v8a", cloudflared: "arm64" },
+  aarch64: { singbox: "arm64", xray: "arm64-v8a", cloudflared: "arm64" },
+  arm: { singbox: "armv7", xray: "arm32-v7a", cloudflared: "arm" }
+};
+const arch = archMap[os.arch()] || archMap.x64;
+// Xray 使用 latest：每次进程启动时检查 GitHub 最新稳定版，有新版才下载；
+// 新版先通过配置检查才替换旧版，检查失败或新版启动即崩溃时自动回退旧版（见 ensureXrayLatest）。
+// 仅当 latest 完全下载不到且本地无可用二进制时，才回退到下面这个固定版本；
+// 基线选 v26.10.31（已修复此前漏洞的版本），不再退回有漏洞的旧版。
+const XRAY_FALLBACK_VER = "26.10.31";
+// GitHub 下载代理（易分享 easysharing）：核心下载优先直连，失败自动切换代理；环境变量 GITHUB_PROXY 留空字符串可禁用
+const GITHUB_PROXY = process.env.GITHUB_PROXY === undefined ? "https://ess.ieshare.workers.dev/" : process.env.GITHUB_PROXY;
 // Naive 的 quic_congestion_control 需要 sing-box 1.13+（同参考 sh），故由 1.11.4 升级并固定版本；
 // 下方 DNS 配置已同步迁移到 1.12+ 新格式（1.14 已移除旧格式）。
 const SINGBOX_VER = "1.14.4";
 
-const singboxUrl = `https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VER}/sing-box-${SINGBOX_VER}-linux-${isArm ? "arm64" : "amd64"}.tar.gz`;
-const xrayZipUrl = `https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VER}/Xray-linux-${isArm ? "arm64-v8a" : "64"}.zip`;
-const cloudflaredUrl = `https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${isArm ? "arm64" : "amd64"}`;
+const singboxUrl = `https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VER}/sing-box-${SINGBOX_VER}-linux-${arch.singbox}.tar.gz`;
+const xrayZipUrlFor = (version) => version === "latest"
+  ? `https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-${arch.xray}.zip`
+  : `https://github.com/XTLS/Xray-core/releases/download/v${version}/Xray-linux-${arch.xray}.zip`;
+const cloudflaredUrl = `https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${arch.cloudflared}`;
 
 let singboxProc = null;
 let webProc = null;
 let botProc = null;
 let isExiting = false;
 
-function downloadFile(urlStr, targetPath) {
+// 下载加固（翼龙面板网络常有 GitHub 重定向慢、连接挂死、下载截断）：
+// 跟随重定向、30 秒无数据超时、校验 Content-Length 完整性，失败自动重试 3 次。
+function downloadFileOnce(urlStr, targetPath, redirectLeft) {
   return new Promise((resolve, reject) => {
     const client = urlStr.startsWith("https") ? https : http;
     const req = client.get(urlStr, { headers: { "User-Agent": "Mozilla/5.0" } }, (res) => {
       if ([301, 302, 307, 308].includes(res.statusCode)) {
-        req.destroy();
-        return downloadFile(res.headers.location, targetPath).then(resolve).catch(reject);
+        res.resume();
+        if (redirectLeft <= 0 || !res.headers.location) return reject(new Error(`重定向异常: HTTP ${res.statusCode}`));
+        return downloadFileOnce(res.headers.location, targetPath, redirectLeft - 1).then(resolve).catch(reject);
       }
       if (res.statusCode !== 200) {
-        req.destroy();
+        res.resume();
         return reject(new Error(`HTTP ${res.statusCode}`));
       }
+      const expected = Number(res.headers["content-length"] || 0);
+      let received = 0;
       const file = fs.createWriteStream(targetPath);
+      res.on("data", (chunk) => { received += chunk.length; });
       res.pipe(file);
-      file.on("finish", () => { file.close(() => { req.destroy(); resolve(); }); });
+      file.on("finish", () => {
+        file.close(() => {
+          if (expected > 0 && received !== expected) {
+            try { fs.unlinkSync(targetPath); } catch (e) {}
+            return reject(new Error(`下载不完整: ${received}/${expected} 字节`));
+          }
+          resolve();
+        });
+      });
+      file.on("error", reject);
+      res.on("error", reject);
     });
-    req.on("error", (err) => { req.destroy(); try { fs.unlinkSync(targetPath); } catch (e) {} reject(err); });
+    req.setTimeout(30000, () => req.destroy(new Error("下载超时（30 秒无数据）")));
+    req.on("error", (err) => { try { fs.unlinkSync(targetPath); } catch (e) {} reject(err); });
   });
+}
+
+async function downloadFile(urlStr, targetPath, maxAttempts = 3) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await downloadFileOnce(urlStr, targetPath, 5);
+      return;
+    } catch (e) {
+      lastError = e;
+      if (attempt < maxAttempts) {
+        log(`[下载] 第 ${attempt} 次下载失败（${e.message}），3 秒后重试...`);
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+    }
+  }
+  throw lastError;
+}
+
+// 核心下载：优先直连 GitHub，直连失败自动切换 Cloudflare Workers 代理（GITHUB_PROXY + 原始 URL）。
+// 翼龙面板直连 GitHub 经常超时/被拦截，核心下不下来会导致所有节点 -1，代理是关键保险。
+async function downloadCoreFile(urlStr, targetPath, label) {
+  try {
+    await downloadFile(urlStr, targetPath, 2);
+    return;
+  } catch (directError) {
+    const proxy = String(GITHUB_PROXY || "").trim();
+    if (!proxy) throw directError;
+    const proxyUrl = (proxy.endsWith("/") ? proxy : `${proxy}/`) + urlStr;
+    log(`[下载] ${label} 直连 GitHub 失败（${directError.message}），切换代理下载...`);
+    await downloadFile(proxyUrl, targetPath, 3);
+    log(`[下载] ${label} 代理下载成功。`);
+  }
 }
 
 // ==================== 域名证书：Cloudflare DNS-01 + Let's Encrypt ====================
@@ -803,7 +937,7 @@ async function startSingBox() {
     if (!fs.existsSync(singboxPath) || installedVersion !== SINGBOX_VER) {
       log(`正在下载 Sing-box v${SINGBOX_VER}...`);
       const tempTar = path.join(FILE_PATH, "singbox.tar.gz");
-      await downloadFile(singboxUrl, tempTar);
+      await downloadCoreFile(singboxUrl, tempTar, "Sing-box");
       execSync(`tar -xzf "${tempTar}" -C "${FILE_PATH}" --wildcards "*/sing-box" --strip-components=1 || tar -xzf "${tempTar}" -C "${FILE_PATH}" sing-box`);
       const extractedPath = path.join(FILE_PATH, "sing-box");
       if (fs.existsSync(extractedPath) && extractedPath !== singboxPath) fs.renameSync(extractedPath, singboxPath);
@@ -832,15 +966,65 @@ async function startSingBox() {
   }
 }
 
-async function startXray() {
-  if (isExiting) return;
+// 查询 Xray 最新稳定版号：走 releases/latest 的重定向，不用 api.github.com（共享 IP 易被限流）；
+// 直连查询失败时走 GITHUB_PROXY 代理查询（代理会跟随重定向返回页面，从页面内容解析版本号）。
+function fetchLatestXrayVersionOnce(urlStr, parseBody) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(urlStr, {
+      headers: { "User-Agent": "Mozilla/5.0" },
+      timeout: 10000
+    }, (res) => {
+      const location = res.headers.location || "";
+      const locationMatch = location.match(/\/releases\/tag\/v([^/]+)/);
+      if (locationMatch) {
+        res.resume();
+        return resolve(locationMatch[1]);
+      }
+      if (!parseBody) {
+        res.resume();
+        return reject(new Error(`无法解析最新版重定向: HTTP ${res.statusCode}`));
+      }
+      let body = "";
+      res.setEncoding("utf-8");
+      res.on("data", (chunk) => { if (body.length < 512 * 1024) body += chunk; });
+      res.on("end", () => {
+        const match = body.match(/\/XTLS\/Xray-core\/releases\/tag\/v([0-9][^/"< ]*)/);
+        if (match) resolve(match[1]);
+        else reject(new Error(`代理查询无法解析最新版: HTTP ${res.statusCode}`));
+      });
+    });
+    req.on("error", reject);
+    req.on("timeout", () => { req.destroy(); reject(new Error("查询 Xray 最新版超时")); });
+  });
+}
+
+async function fetchLatestXrayVersion() {
+  const latestUrl = "https://github.com/XTLS/Xray-core/releases/latest";
   try {
-    if (!fs.existsSync(webPath)) {
-      log("正在下载 Xray-core...");
-      const tempZip = path.join(FILE_PATH, "xray.zip");
-      await downloadFile(xrayZipUrl, tempZip);
-      const extractScriptPath = path.join(FILE_PATH, "extract.py");
-      const pyCode = `
+    return await fetchLatestXrayVersionOnce(latestUrl, false);
+  } catch (directError) {
+    const proxy = String(GITHUB_PROXY || "").trim();
+    if (!proxy) throw directError;
+    log(`[Xray] 直连查询最新版失败（${directError.message}），切换代理查询...`);
+    return fetchLatestXrayVersionOnce((proxy.endsWith("/") ? proxy : `${proxy}/`) + latestUrl, true);
+  }
+}
+
+// 下载并解压 Xray 到 destPath，返回是否通过当前配置的启动前检查
+async function installXrayBinary(zipUrl, destPath) {
+  const tempZip = path.join(FILE_PATH, "xray.zip");
+  await downloadCoreFile(zipUrl, tempZip, "Xray");
+  // 校验下载物确实是 zip（面板网络拦截时可能下到 HTML 错误页，解压才会发现就太晚了）
+  const zipHead = Buffer.alloc(2);
+  const zipFd = fs.openSync(tempZip, "r");
+  fs.readSync(zipFd, zipHead, 0, 2, 0);
+  fs.closeSync(zipFd);
+  if (zipHead.toString("ascii") !== "PK" || fs.statSync(tempZip).size < 1024 * 1024) {
+    try { fs.unlinkSync(tempZip); } catch (e) {}
+    throw new Error("Xray 下载文件校验失败（不是有效的 zip 包，可能被面板网络拦截）");
+  }
+  const extractScriptPath = path.join(FILE_PATH, "extract.py");
+  const pyCode = `
 import zipfile, sys
 try:
     with zipfile.ZipFile(sys.argv[1], 'r') as z:
@@ -850,35 +1034,111 @@ except Exception as e:
     print(f"ERROR: {e}", file=sys.stderr)
     sys.exit(1)
 `;
-      fs.writeFileSync(extractScriptPath, pyCode, "utf-8");
-
-      let extracted = false;
-      for (const py of ["python3", "python"]) {
-        try {
-          execSync(`${py} "${extractScriptPath}" "${tempZip}" "${FILE_PATH}"`, { stdio: "ignore" });
-          extracted = true;
-          break;
-        } catch (e) {}
-      }
-      try { fs.unlinkSync(extractScriptPath); } catch (e) {}
-
-      if (!extracted) {
-        throw new Error("当前环境既没有 unzip 命令，也没有可用的 python3/python 环境，无法解压 Xray！");
-      }
-
-      const extractedPath = path.join(FILE_PATH, "xray");
-      if (fs.existsSync(extractedPath)) {
-        if (fs.existsSync(webPath)) fs.unlinkSync(webPath);
-        fs.renameSync(extractedPath, webPath);
-      } else {
-        throw new Error("Xray 解压执行完毕，但未在目录中找到目标二进制文件。");
-      }
-
-      try { fs.unlinkSync(tempZip); } catch (e) {}
+  fs.writeFileSync(extractScriptPath, pyCode, "utf-8");
+  let extracted = false;
+  try {
+    execSync(`unzip -o -q "${tempZip}" xray -d "${FILE_PATH}"`, { stdio: "ignore" });
+    extracted = true;
+  } catch (e) {}
+  if (!extracted) {
+    for (const py of ["python3", "python"]) {
+      try {
+        execSync(`${py} "${extractScriptPath}" "${tempZip}" "${FILE_PATH}"`, { stdio: "ignore" });
+        extracted = true;
+        break;
+      } catch (e) {}
     }
+  }
+  try { fs.unlinkSync(extractScriptPath); } catch (e) {}
+  try { fs.unlinkSync(tempZip); } catch (e) {}
+  if (!extracted) {
+    throw new Error("当前环境既没有 unzip 命令，也没有可用的 python3/python 环境，无法解压 Xray！");
+  }
+  const extractedPath = path.join(FILE_PATH, "xray");
+  if (!fs.existsSync(extractedPath)) {
+    throw new Error("Xray 解压执行完毕，但未在目录中找到目标二进制文件。");
+  }
+  if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+  fs.renameSync(extractedPath, destPath);
+  fs.chmodSync(destPath, 0o775);
+  // 先确认二进制能在本机架构上执行（选错架构包会在这里暴露，而不是启动后反复崩溃）
+  try {
+    const versionOut = execFileSync(destPath, ["version"], { timeout: 10000 }).toString().split("\n")[0];
+    log(`[Xray] 二进制验证通过: ${versionOut}`);
+  } catch (e) {
+    throw new Error(`Xray 二进制无法在本机执行（架构 ${os.arch()}）: ${e.message}`);
+  }
+  return validateCoreConfig(destPath, ["run", "-test", "-c", xrayConfigPath], "Xray");
+}
+
+let xrayUpdateChecked = false;
+let xrayRolledBack = false;
+let webStartedAt = 0;
+
+// Xray latest 策略：启动时检查一次最新版；有新版则下载到临时文件并先做配置检查，
+// 通过才替换（旧版备份为 web.bak），失败则继续用旧版。查不到最新版时直接用现有二进制，
+// 本地无二进制时走 latest 直链，再失败才回退固定版本。避免 latest 兼容问题把节点打挂。
+async function ensureXrayLatest() {
+  const hasBinary = fs.existsSync(webPath);
+  if (xrayUpdateChecked && hasBinary) return;
+  xrayUpdateChecked = true;
+
+  let installedVersion = "";
+  try { installedVersion = fs.readFileSync(xrayVersionFilePath, "utf-8").trim(); } catch (e) {}
+
+  let latestVersion = null;
+  try {
+    latestVersion = await fetchLatestXrayVersion();
+  } catch (e) {
+    log(`[Xray] 查询最新版失败（${e.message}），${hasBinary ? `继续使用现有版本 ${installedVersion || "(未知)"}` : "改走 latest 直链下载"}。`);
+  }
+
+  if (hasBinary && latestVersion && installedVersion === latestVersion) {
+    log(`[Xray] 已是最新版 v${latestVersion}。`);
+    return;
+  }
+
+  const targetVersion = latestVersion || "latest";
+  const tempBinaryPath = `${webPath}.new`;
+  try {
+    log(`正在下载 Xray-core ${latestVersion ? `v${latestVersion}` : "(latest)"}...`);
+    const configOk = await installXrayBinary(xrayZipUrlFor(targetVersion), tempBinaryPath);
+    if (!configOk) {
+      try { fs.unlinkSync(tempBinaryPath); } catch (e) {}
+      if (hasBinary) {
+        log(`[警告] Xray ${latestVersion ? `v${latestVersion}` : "latest"} 未通过配置检查，继续使用现有版本 ${installedVersion || "(未知)"}。`);
+        return;
+      }
+      throw new Error("Xray latest 未通过配置检查且本地无旧版可用");
+    }
+    if (hasBinary) {
+      try { fs.copyFileSync(webPath, `${webPath}.bak`); } catch (e) {}
+      try { fs.writeFileSync(`${xrayVersionFilePath}.bak`, installedVersion, "utf-8"); } catch (e) {}
+      fs.unlinkSync(webPath);
+    }
+    fs.renameSync(tempBinaryPath, webPath);
+    try { fs.writeFileSync(xrayVersionFilePath, targetVersion, "utf-8"); } catch (e) {}
+    log(`[Xray] 已更新到 ${latestVersion ? `v${latestVersion}` : "latest"}。`);
+  } catch (e) {
+    try { fs.unlinkSync(tempBinaryPath); } catch (err) {}
+    if (hasBinary) {
+      log(`[警告] Xray 更新失败（${e.message}），继续使用现有版本 ${installedVersion || "(未知)"}。`);
+      return;
+    }
+    log(`[警告] Xray latest 下载失败（${e.message}），回退固定版本 v${XRAY_FALLBACK_VER}...`);
+    await installXrayBinary(xrayZipUrlFor(XRAY_FALLBACK_VER), webPath);
+    try { fs.writeFileSync(xrayVersionFilePath, XRAY_FALLBACK_VER, "utf-8"); } catch (err) {}
+  }
+}
+
+async function startXray() {
+  if (isExiting) return;
+  try {
+    await ensureXrayLatest();
     fs.chmodSync(webPath, 0o775);
     await validateCoreConfig(webPath, ["run", "-test", "-c", xrayConfigPath], "Xray");
 
+    webStartedAt = Date.now();
     webProc = spawn(webPath, ["run", "-c", xrayConfigPath], {
       env: Object.assign({}, GO_BASE_ENV, { GOMEMLIMIT: xrayMemLimit }),
       stdio: ["ignore", "ignore", "pipe"],
@@ -886,9 +1146,24 @@ except Exception as e:
     });
     forwardProcessStderr(webProc, "Xray");
 
-    webProc.on("exit", (code) => {
+    webProc.on("exit", (code, signal) => {
       if (isExiting) return;
-      log(`[警告] Xray 意外退出 (code: ${code})，3秒后自动拉起...`);
+      // latest 新版启动 15 秒内非正常退出且有旧版备份时，自动回退旧版，避免兼容问题反复崩溃
+      const backupPath = `${webPath}.bak`;
+      if (!xrayRolledBack && code && Date.now() - webStartedAt < 15000 && fs.existsSync(backupPath)) {
+        xrayRolledBack = true;
+        try {
+          fs.copyFileSync(backupPath, webPath);
+          fs.chmodSync(webPath, 0o775);
+          const backupVersion = fs.readFileSync(`${xrayVersionFilePath}.bak`, "utf-8").trim();
+          fs.writeFileSync(xrayVersionFilePath, backupVersion, "utf-8");
+          log(`[警告] Xray 新版启动后立即退出 (code: ${code})，已自动回退旧版 ${backupVersion ? `v${backupVersion}` : ""}，3秒后拉起...`);
+        } catch (e) {
+          log(`[警告] Xray 意外退出 (code: ${code})，回退旧版失败: ${e.message}，3秒后自动拉起...`);
+        }
+      } else {
+        log(`[警告] Xray 意外退出 (code: ${code})，3秒后自动拉起...`);
+      }
       setTimeout(() => { startXray().catch(e => log(`[保活错误] ${e.message}`)); }, 3000);
     });
 
@@ -903,7 +1178,7 @@ async function startCloudflared(argoArgs) {
   try {
     if (!fs.existsSync(botPath)) {
       log("正在下载 Cloudflared...");
-      await downloadFile(cloudflaredUrl, botPath);
+      await downloadCoreFile(cloudflaredUrl, botPath, "cloudflared");
     }
     fs.chmodSync(botPath, 0o775);
 
@@ -979,7 +1254,7 @@ async function main() {
   let naiveH3Port = parsePort(NAIVE_H3_PORT, "NAIVE_H3_PORT");
   const argoPort = parsePort(ARGO_PORT, "ARGO_PORT");
 
-  const enableTuic = Boolean(tuicPort);
+  let enableTuic = Boolean(tuicPort);
   const enableArgoFixed = Boolean(
     argoPort &&
     domainTrim.length > 0 &&
@@ -993,7 +1268,8 @@ async function main() {
     process.exit(0);
   }
 
-  // 端口冲突检查：TCP 与 UDP 可同号，同协议同号冲突时跳过后者（优先级 TUIC > Argo > xHTTP > Naive）
+  // 端口冲突检查：TCP 与 UDP 可同号，同协议同号冲突时后者退出部署。
+  // 顺位：1. NaiveProxy 2. xHTTP 3. TUIC，先填先得；Argo 回源是本地端口，不参与抢占。
   const usedListeners = new Map();
   const claimListener = (port, protocol, label) => {
     if (!port) return null;
@@ -1006,12 +1282,11 @@ async function main() {
     return port;
   };
 
-  if (enableTuic) claimListener(tuicPort, "udp", "TUIC");
-  if (enableArgoFixed) claimListener(argoPort, "tcp", "Argo 回源");
-  xhttpH2Port = claimListener(xhttpH2Port, "tcp", "xHTTP-H2 直连");
-  xhttpH3Port = claimListener(xhttpH3Port, "udp", "xHTTP-H3 直连");
   naiveH2Port = claimListener(naiveH2Port, "tcp", "Naive-H2 直连");
   naiveH3Port = claimListener(naiveH3Port, "udp", "Naive-H3 直连");
+  xhttpH2Port = claimListener(xhttpH2Port, "tcp", "xHTTP-H2 直连");
+  xhttpH3Port = claimListener(xhttpH3Port, "udp", "xHTTP-H3 直连");
+  if (enableTuic && !claimListener(tuicPort, "udp", "TUIC")) enableTuic = false;
   enableXhttpDirect = Boolean(xhttpH2Port || xhttpH3Port);
   enableNaive = Boolean(naiveH2Port || naiveH3Port);
 
@@ -1026,73 +1301,57 @@ async function main() {
     try { execSync(`fuser -k -9 ${port}/${protocol}`, { stdio: "ignore" }); } catch (e) {}
   }
 
-  // ---- xHTTP 直连证书决策：域名证书+API 优先，其次需显式确认的自签证书 ----
-  let xhttpCert = null;
-  if (enableXhttpDirect) {
-    const xhttpDomain = normalizeDomain(XHTTP_DOMAIN);
-    const xhttpApi = cleanSecret(XHTTP_API);
-    const selfSignedConfirmed = parseBool(XHTTP_SELF_SIGNED);
-
-    if ((XHTTP_DOMAIN.trim() || XHTTP_API.trim()) && !(xhttpDomain && xhttpApi)) {
-      log("[警告] XHTTP_DOMAIN / XHTTP_API 未同时填写有效值，无法使用域名证书模式。");
+  // ---- 证书决策（统一逻辑，CF_API_TOKEN 顶部填一次三协议复用）----
+  // TUIC/xHTTP：填了端口但域名/API 缺任一 = 自签证书版；端口+域名+API 齐全 = 域名证书版（失败回退自签）。
+  // Naive：端口/域名/API 缺任一 = 不部署；齐全才部署，证书失败只跳过 Naive。
+  const cfApiToken = cleanSecret(CF_API_TOKEN);
+  const resolveDirectCert = async (label, domainRaw, service, selfSignedSni) => {
+    const domain = normalizeDomain(domainRaw);
+    if (domainRaw.trim() && !domain) {
+      log(`[警告] ${label} 域名 "${domainRaw.trim()}" 格式无效，按自签证书版部署。`);
     }
-
-    if (xhttpDomain && xhttpApi) {
+    if (domain && cfApiToken) {
       try {
-        const result = await ensureDomainCert(xhttpDomain, xhttpApi, "xray");
-        xhttpCert = {
-          certPath: result.certPath,
-          keyPath: result.keyPath,
-          sni: xhttpDomain,
-          host: xhttpDomain,
-          insecure: "0"
-        };
+        const result = await ensureDomainCert(domain, cfApiToken, service);
+        log(`[初始化] ${label} 使用域名证书版（域名 ${domain}）。`);
+        return { certPath: result.certPath, keyPath: result.keyPath, sni: domain, host: domain, insecure: "0" };
       } catch (e) {
-        log(`[错误] xHTTP 域名证书申请失败: ${e.message}`);
-        if (!selfSignedConfirmed) {
-          log("[初始化] XHTTP_SELF_SIGNED 未确认，不回退自签证书，已放弃部署 xHTTP 直连。");
-          enableXhttpDirect = false;
-        } else {
-          log("[警告] XHTTP_SELF_SIGNED=true 已确认，回退使用自签证书部署 xHTTP 直连。");
-        }
+        log(`[错误] ${label} 域名证书申请失败: ${e.message}`);
+        log(`[警告] ${label} 回退使用自签证书版部署。`);
       }
+    } else {
+      log(`[初始化] ${label} 域名/CF_API_TOKEN 未齐全，使用自签证书版（allowInsecure=1）。`);
     }
+    generateCertificates(keyPath, certPath);
+    if (fs.existsSync(keyPath) && fs.existsSync(certPath)) {
+      return { certPath, keyPath, sni: selfSignedSni, host: null, insecure: "1" };
+    }
+    log(`[错误] ${label} 自签证书生成失败（请确认环境有 openssl），已放弃部署 ${label}。`);
+    return null;
+  };
 
-    if (enableXhttpDirect && !xhttpCert) {
-      if (selfSignedConfirmed) {
-        generateCertificates(keyPath, certPath);
-        if (fs.existsSync(keyPath) && fs.existsSync(certPath)) {
-          xhttpCert = {
-            certPath,
-            keyPath,
-            sni: "bing.com",
-            host: null,
-            insecure: "1"
-          };
-          log("[初始化] xHTTP 直连使用自签证书（XHTTP_SELF_SIGNED=true，allowInsecure=1）。");
-        } else {
-          log("[错误] xHTTP 自签证书生成失败（请确认环境有 openssl），已放弃部署 xHTTP 直连。");
-          enableXhttpDirect = false;
-        }
-      } else {
-        log("[初始化] xHTTP 未配置域名证书且 XHTTP_SELF_SIGNED 未确认（需填 true），已放弃部署 xHTTP 直连。");
-        enableXhttpDirect = false;
-      }
-    }
+  let tuicCert = null;
+  if (enableTuic) {
+    tuicCert = await resolveDirectCert("TUIC", TUIC_DOMAIN, "singbox", "www.bing.com");
+    if (!tuicCert) enableTuic = false;
   }
 
-  // ---- Naive 证书决策：只有域名证书+API 模式，失败只跳过 Naive ----
+  let xhttpCert = null;
+  if (enableXhttpDirect) {
+    xhttpCert = await resolveDirectCert("xHTTP 直连", XHTTP_DOMAIN, "xray", "bing.com");
+    if (!xhttpCert) enableXhttpDirect = false;
+  }
+
   let naiveCert = null;
   let naiveDomain = "";
   if (enableNaive) {
     naiveDomain = normalizeDomain(NAIVE_DOMAIN);
-    const naiveApi = cleanSecret(NAIVE_API);
-    if (!naiveDomain || !naiveApi) {
-      log("[初始化] NaiveProxy 缺少有效的 NAIVE_DOMAIN / NAIVE_API（无自签模式），已放弃部署 Naive。");
+    if (!naiveDomain || !cfApiToken) {
+      log("[初始化] NaiveProxy 端口/NAIVE_DOMAIN/CF_API_TOKEN 未齐全（无自签模式），已放弃部署 Naive。");
       enableNaive = false;
     } else {
       try {
-        const result = await ensureDomainCert(naiveDomain, naiveApi, "singbox");
+        const result = await ensureDomainCert(naiveDomain, cfApiToken, "singbox");
         naiveCert = { certPath: result.certPath, keyPath: result.keyPath };
       } catch (e) {
         log(`[错误] Naive 域名证书申请失败，已放弃部署 Naive（不影响其他节点）: ${e.message}`);
@@ -1108,11 +1367,13 @@ async function main() {
 
   let globalLinks = [];
 
+  // 最终部署摘要（证书决策后）：日志里一眼看清哪些协议真正部署了，避免节点 -1 时无从排查
+  log(`[部署] TUIC=${enableTuic && tuicCert ? `${tuicPort}/udp(${tuicCert.insecure === "0" ? "域名证书" : "自签"})` : "off"} xHTTP-H2=${enableXhttpDirect && xhttpH2Port ? `${xhttpH2Port}/tcp` : "off"} xHTTP-H3=${enableXhttpDirect && xhttpH3Port ? `${xhttpH3Port}/udp` : "off"}${enableXhttpDirect && xhttpCert ? `(${xhttpCert.insecure === "0" ? "域名证书" : "自签"})` : ""} Naive-H2=${enableNaive && naiveH2Port ? `${naiveH2Port}/tcp` : "off"} Naive-H3=${enableNaive && naiveH3Port ? `${naiveH3Port}/udp` : "off"} Argo=${enableArgoFixed ? "on" : "off"}`);
+
   // ---- Sing-box：TUIC 与 Naive 共用同一进程/配置（节省面板内存）----
   const singboxInbounds = [];
 
-  if (enableTuic) {
-    generateCertificates(keyPath, certPath);
+  if (enableTuic && tuicCert) {
     singboxInbounds.push({
       type: "tuic",
       tag: "tuic-in",
@@ -1122,14 +1383,15 @@ async function main() {
       congestion_control: "bbr",
       tls: {
         enabled: true,
+        server_name: tuicCert.sni,
         alpn: ["h3"],
-        certificate_path: certPath,
-        key_path: keyPath
+        certificate_path: tuicCert.certPath,
+        key_path: tuicCert.keyPath
       }
     });
-    log(`[初始化] 已加载 Sing-box TUIC 直连入站，监听 UDP 端口: ${tuicPort}`);
-  } else {
-    log("[初始化] 缺失变量 TUIC_PORT，已放弃部署 TUIC 直连。");
+    log(`[初始化] 已加载 Sing-box TUIC 直连入站，监听 UDP 端口: ${tuicPort}（SNI ${tuicCert.sni}）`);
+  } else if (!enableTuic) {
+    log("[初始化] TUIC 未部署（未填写 TUIC_PORT 或端口已被占用）。");
   }
 
   let naiveCredential = null;
@@ -1274,9 +1536,9 @@ async function main() {
   }
 
   // ---- 节点链接（顺序：TUIC / xHTTP 直连 / Naive / Argo）----
-  if (enableTuic) {
-    const publicIp = formatHostForLink(await getDirectHost());
-    const directTuic = `tuic://${UUID}:${TUIC_PASSWORD}@${publicIp}:${tuicPort}?sni=www.bing.com&alpn=h3&congestion_control=bbr&allowInsecure=1#TUIC_easyshare`;
+  if (enableTuic && tuicCert) {
+    const tuicHost = tuicCert.host || formatHostForLink(await getDirectHost());
+    const directTuic = `tuic://${UUID}:${TUIC_PASSWORD}@${tuicHost}:${tuicPort}?sni=${tuicCert.sni}&alpn=h3&congestion_control=bbr&allowInsecure=${tuicCert.insecure}#TUIC_easyshare`;
     globalLinks.push(directTuic);
   }
 
