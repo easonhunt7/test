@@ -49,7 +49,8 @@ const crypto = require("crypto");
 const readline = require("readline");
 const { spawn, execSync, execFile, execFileSync } = require("child_process");
 
-const log = (msg) => process.stdout.write(msg + "\n");
+let deploymentDone = false;
+const log = (msg) => { if (!deploymentDone) process.stdout.write(msg + "\n"); };
 
 process.on("uncaughtException", (err) => {
   try { log(`[警告] 未捕获异常（已忽略，继续运行）: ${err && err.message ? err.message : err}`); } catch (e) {}
@@ -1567,8 +1568,9 @@ async function main() {
   }
 
   startCertRenewalTimer();
+deploymentDone = true;
 
-  const cleanup = () => {
+const cleanup = () => {
     isExiting = true;
     try { if (singboxProc) singboxProc.kill("SIGKILL"); } catch (e) {}
     try { if (webProc) webProc.kill("SIGKILL"); } catch (e) {}
