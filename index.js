@@ -2,7 +2,7 @@
 { const w = process.stderr.write; process.stderr.write = (chunk, ...args) => typeof chunk === 'string' && chunk.includes('DeprecationWarning') ? true : w.apply(process.stderr, [chunk, ...args]); }
 
 
-// ========= NaiveProxy / xHTTP / TUIC / xHTTP 固定隧道 变量设置 =========
+// ======== NaiveProxy / xHTTP / TUIC / Argo-xHTTP 固定隧道 变量设置 ========
 
 const CF_API_TOKEN = process.env.CF_API_TOKEN || "";                                  // Cloudflare API（只填一次，NaiveProxy/xHTTP/TUIC 可共用）
 
@@ -17,8 +17,7 @@ const XHTTP_DOMAIN = process.env.XHTTP_DOMAIN || "";                            
 const TUIC_PORT = process.env.TUIC_PORT || "";                                        // TUIC 直连 UDP 端口（留空=不部署）
 const TUIC_DOMAIN = process.env.TUIC_DOMAIN || "";                                    // TUIC 域名（填入=使用域名证书；留空=使用自签证书）
 
-// ----------------- Argo 固定隧道 -----------------
-
+// ----------------- Argo-xHTTP 固定隧道 -----------------
 const ARGO_PORT = process.env.ARGO_PORT || "8001";                                    // 固定隧道回源端口（与服务URL端口一致 http://127.0.0.1:8001 不能与面板公网端口相同）
 
 const ARGO_DOMAIN = process.env.ARGO_DOMAIN || "";                                    // 固定隧道域名（必须与 PORT/AUTH 同时具备才部署）
@@ -58,6 +57,7 @@ process.on("uncaughtException", (err) => {
 process.on("unhandledRejection", (reason) => {
   try { log(`[警告] 未处理的 Promise 拒绝（已忽略，继续运行）: ${reason && reason.message ? reason.message : reason}`); } catch (e) {}
 });
+
 
 const iataMap = {
   HKG: "香港", TPE: "台湾", NRT: "日本", HND: "日本", KIX: "日本",
@@ -150,7 +150,7 @@ if (detectedMemory.limitMB) {
 }
 
 const GO_BASE_ENV = {
-  ...process.env,
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/TOKEN|AUTH|PASSWORD|SECRET/i.test(k))),
   GODEBUG: "madvdontneed=1,netdns=go,cgocheck=0",
   GOMAXPROCS: String(dynamicProcs),
   GOGC: String(dynamicGOGC)
@@ -333,16 +333,20 @@ function resolvePublicIP() {
   return publicIpResolvePromise;
 }
 
+let directHostCache = null;
 async function getDirectHost() {
+  if (directHostCache) return directHostCache;
   const resolved = await resolvePublicIP();
   if (resolved) {
     log(`[网络] 直连节点地址: ${resolved.host}（来源: ${resolved.source}）`);
-    return resolved.host;
+    directHostCache = resolved.host;
+    return directHostCache;
   }
   const fallbackDomain = normalizeDomain(TUIC_DOMAIN) || normalizeDomain(XHTTP_DOMAIN) || normalizeDomain(NAIVE_DOMAIN);
   if (fallbackDomain) {
     log(`[警告] 公网 IP 自动查询失败，节点地址回退使用直连域名 ${fallbackDomain}。`);
-    return fallbackDomain;
+    directHostCache = fallbackDomain;
+    return directHostCache;
   }
   log("[警告] 公网 IP 自动查询失败且未配置直连域名，节点地址暂用 127.0.0.1 占位，请检查面板网络后重启。");
   return "127.0.0.1";
@@ -368,6 +372,7 @@ const certsDir = path.join(FILE_PATH, "certs");
 const acmeAccountKeyPath = path.join(FILE_PATH, "acme_account.key");
 const singboxVersionFilePath = path.join(FILE_PATH, "singbox.version");
 const xrayVersionFilePath = path.join(FILE_PATH, "xray.version");
+const botVersionFilePath = path.join(FILE_PATH, "bot.version");
 
 const archMap = {
   x64: { singbox: "amd64", xray: "64", cloudflared: "amd64" },
@@ -384,7 +389,9 @@ const singboxUrlFor = (version) => `https://github.com/SagerNet/sing-box/release
 const xrayZipUrlFor = (version) => version === "latest"
   ? `https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-${arch.xray}.zip`
   : `https://github.com/XTLS/Xray-core/releases/download/v${version}/Xray-linux-${arch.xray}.zip`;
-const cloudflaredUrl = `https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${arch.cloudflared}`;
+const cloudflaredUrlFor = (version) => version === "latest"
+  ? `https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${arch.cloudflared}`
+  : `https://github.com/cloudflare/cloudflared/releases/download/${version}/cloudflared-linux-${arch.cloudflared}`;
 
 let singboxProc = null;
 let webProc = null;
@@ -832,6 +839,7 @@ function forwardProcessStderr(proc, label) {
   let lines = 0;
   let buffer = "";
   proc.stderr.on("data", (chunk) => {
+    if (deploymentDone) return;
     buffer += chunk.toString();
     let idx;
     while ((idx = buffer.indexOf("\n")) >= 0) {
@@ -973,7 +981,7 @@ function fetchLatestVersionOnce(urlStr, parseBody, repo) {
       timeout: 10000
     }, (res) => {
       const location = res.headers.location || "";
-      const locationMatch = location.match(/\/releases\/tag\/v([^/]+)/);
+      const locationMatch = location.match(/\/releases\/tag\/v?([^/]+)/);
       if (locationMatch) {
         res.resume();
         return resolve(locationMatch[1]);
@@ -986,13 +994,13 @@ function fetchLatestVersionOnce(urlStr, parseBody, repo) {
       res.setEncoding("utf-8");
       res.on("data", (chunk) => { if (body.length < 512 * 1024) body += chunk; });
       res.on("end", () => {
-        const match = body.match(new RegExp(`/${repo}/releases/tag/v([0-9][^/"< ]*)`));
+        const match = body.match(new RegExp(`/${repo}/releases/tag/v?([0-9][^/"< ]*)`));
         if (match) resolve(match[1]);
         else reject(new Error(`代理查询无法解析最新版: HTTP ${res.statusCode}`));
       });
     });
     req.on("error", reject);
-    req.on("timeout", () => { req.destroy(); reject(new Error("查询 Xray 最新版超时")); });
+    req.on("timeout", () => { req.destroy(); reject(new Error("查询最新版超时")); });
   });
 }
 
@@ -1164,17 +1172,65 @@ async function startXray() {
   }
 }
 
+let botUpdateChecked = false;
+let botRolledBack = false;
+let botStartedAt = 0;
+
+async function ensureCloudflaredLatest() {
+  const hasBinary = fs.existsSync(botPath);
+  if (botUpdateChecked && hasBinary) return;
+  botUpdateChecked = true;
+
+  let installedVersion = "";
+  try { installedVersion = fs.readFileSync(botVersionFilePath, "utf-8").trim(); } catch (e) {}
+
+  let latestVersion = null;
+  try {
+    latestVersion = await fetchLatestVersion("cloudflare/cloudflared", "cloudflared");
+  } catch (e) {
+    log(`[cloudflared] 查询最新版失败（${e.message}），${hasBinary ? `继续使用现有版本 ${installedVersion || "(未知)"}` : "改走 latest 直链下载"}。`);
+  }
+
+  if (hasBinary && latestVersion && installedVersion === latestVersion) {
+    log(`[cloudflared] 已是最新版 ${latestVersion}。`);
+    return;
+  }
+
+  const targetVersion = latestVersion || "latest";
+  const tempBinaryPath = `${botPath}.new`;
+  try {
+    log(`正在下载 Cloudflared ${latestVersion || "(latest)"}...`);
+    await downloadCoreFile(cloudflaredUrlFor(targetVersion), tempBinaryPath, "cloudflared");
+    fs.chmodSync(tempBinaryPath, 0o775);
+    const versionOut = execFileSync(tempBinaryPath, ["--version"], { timeout: 10000 }).toString().split("\n")[0];
+    log(`[cloudflared] 二进制验证通过: ${versionOut}`);
+    if (hasBinary) {
+      try { fs.copyFileSync(botPath, `${botPath}.bak`); } catch (e) {}
+      try { fs.writeFileSync(`${botVersionFilePath}.bak`, installedVersion, "utf-8"); } catch (e) {}
+      fs.unlinkSync(botPath);
+    }
+    fs.renameSync(tempBinaryPath, botPath);
+    try { fs.writeFileSync(botVersionFilePath, targetVersion, "utf-8"); } catch (e) {}
+    log(`[cloudflared] 已更新到 ${latestVersion || "latest"}。`);
+  } catch (e) {
+    try { fs.unlinkSync(tempBinaryPath); } catch (err) {}
+    if (hasBinary) {
+      log(`[警告] cloudflared 更新失败（${e.message}），继续使用现有版本 ${installedVersion || "(未知)"}。`);
+      return;
+    }
+    throw e;
+  }
+}
+
 async function startCloudflared(argoArgs) {
   if (isExiting) return;
   try {
-    if (!fs.existsSync(botPath)) {
-      log("正在下载 Cloudflared...");
-      await downloadCoreFile(cloudflaredUrl, botPath, "cloudflared");
-    }
+    await ensureCloudflaredLatest();
     fs.chmodSync(botPath, 0o775);
 
     log("[Argo] 检测到完整变量 (PORT+DOMAIN+AUTH)，启动固定隧道...");
 
+    botStartedAt = Date.now();
     botProc = spawn(botPath, [...argoArgs], {
       env: Object.assign({}, GO_BASE_ENV, { GOMEMLIMIT: cloudflaredMemLimit }),
       stdio: ["ignore", "pipe", "pipe"], detached: true
@@ -1213,7 +1269,7 @@ async function startCloudflared(argoArgs) {
 
         if (!activeConnectionsMap.has(connId)) {
           activeConnectionsMap.set(connId, rawCode);
-          log(`[Cloudflare CDN] 已连接边缘节点：${rawCode}（${country}） | 协议：${ARGO_PROTOCOL.toLowerCase()}`);
+          process.stdout.write(`[Cloudflare CDN] 已连接边缘节点：${rawCode}（${country}） | 协议：${ARGO_PROTOCOL.toLowerCase()}\n`);
         }
       }
     };
@@ -1223,7 +1279,21 @@ async function startCloudflared(argoArgs) {
 
     botProc.on("exit", (code, signal) => {
       if (isExiting) return;
-      log(`[警告] cloudflared 进程意外退出 (code: ${code}, signal: ${signal})，3秒后自动重连...`);
+      const backupPath = `${botPath}.bak`;
+      if (!botRolledBack && code && Date.now() - botStartedAt < 15000 && fs.existsSync(backupPath)) {
+        botRolledBack = true;
+        try {
+          fs.copyFileSync(backupPath, botPath);
+          fs.chmodSync(botPath, 0o775);
+          const backupVersion = fs.readFileSync(`${botVersionFilePath}.bak`, "utf-8").trim();
+          fs.writeFileSync(botVersionFilePath, backupVersion, "utf-8");
+          log(`[警告] cloudflared 新版启动后立即退出 (code: ${code})，已自动回退旧版 ${backupVersion}，3秒后重连...`);
+        } catch (e) {
+          log(`[警告] cloudflared 进程意外退出 (code: ${code}, signal: ${signal})，回退旧版失败: ${e.message}，3秒后自动重连...`);
+        }
+      } else {
+        log(`[警告] cloudflared 进程意外退出 (code: ${code}, signal: ${signal})，3秒后自动重连...`);
+      }
       setTimeout(() => startCloudflared(argoArgs), 3000);
     });
 
@@ -1568,9 +1638,9 @@ async function main() {
   }
 
   startCertRenewalTimer();
-deploymentDone = true;
+  deploymentDone = true;
 
-const cleanup = () => {
+  const cleanup = () => {
     isExiting = true;
     try { if (singboxProc) singboxProc.kill("SIGKILL"); } catch (e) {}
     try { if (webProc) webProc.kill("SIGKILL"); } catch (e) {}
