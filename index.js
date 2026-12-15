@@ -1529,10 +1529,10 @@ async function main() {
   if (enableXhttpDirect && xhttpCert) {
     const xhttpHost = xhttpCert.host || formatHostForLink(await getDirectHost());
     if (xhttpH2Port) {
-      globalLinks.push(`vless://${UUID}@${xhttpHost}:${xhttpH2Port}?encryption=none&security=tls&sni=${xhttpCert.sni}&alpn=h2&fp=chrome&type=xhttp&mode=auto&path=${encodeURIComponent(XHTTP_H2_PATH)}&allowInsecure=${xhttpCert.insecure}#H2-XHTTP_ESS`);
+      globalLinks.push(`vless://${UUID}@${xhttpHost}:${xhttpH2Port}?encryption=none&security=tls&sni=${xhttpCert.sni}&alpn=h2&fp=chrome&type=xhttp&mode=auto&path=${encodeURIComponent(XHTTP_H2_PATH)}&allowInsecure=${xhttpCert.insecure}#XHTTP-H2_ESS`);
     }
     if (xhttpH3Port) {
-      globalLinks.push(`vless://${UUID}@${xhttpHost}:${xhttpH3Port}?encryption=none&security=tls&sni=${xhttpCert.sni}&alpn=h3&fp=chrome&type=xhttp&mode=auto&path=${encodeURIComponent(XHTTP_H3_PATH)}&allowInsecure=${xhttpCert.insecure}#H3-XHTTP_ESS`);
+      globalLinks.push(`vless://${UUID}@${xhttpHost}:${xhttpH3Port}?encryption=none&security=tls&sni=${xhttpCert.sni}&alpn=h3&fp=chrome&type=xhttp&mode=auto&path=${encodeURIComponent(XHTTP_H3_PATH)}&allowInsecure=${xhttpCert.insecure}#XHTTP-H3_ESS`);
     }
   }
 
@@ -1540,16 +1540,16 @@ async function main() {
     const naiveUser = encodeURIComponent(naiveCredential.username);
     const naivePass = encodeURIComponent(naiveCredential.password);
     if (naiveH2Port) {
-      globalLinks.push(`naive+https://${naiveUser}:${naivePass}@${naiveDomain}:${naiveH2Port}?security=tls&sni=${naiveDomain}#H2-Naive_ESS`);
+      globalLinks.push(`naive+https://${naiveUser}:${naivePass}@${naiveDomain}:${naiveH2Port}?security=tls&sni=${naiveDomain}#Naive-H2_ESS`);
     }
     if (naiveH3Port) {
-      globalLinks.push(`naive+quic://${naiveUser}:${naivePass}@${naiveDomain}:${naiveH3Port}?congestion_control=bbr&security=tls&sni=${naiveDomain}#H3-Naive_ESS`);
+      globalLinks.push(`naive+quic://${naiveUser}:${naivePass}@${naiveDomain}:${naiveH3Port}?congestion_control=bbr&security=tls&sni=${naiveDomain}#Naive-H3_ESS`);
     }
   }
 
   if (enableArgoFixed) {
-    const argoLinkH2 = `vless://${UUID}@${CFIP}:${CFPORT}?encryption=none&security=tls&alpn=h2&sni=${domainTrim}&fp=chrome&type=xhttp&mode=auto&host=${domainTrim}&path=${encodeURIComponent(XHTTP_PATH)}#H2-Argo_ESS`;
-    const argoLinkH3 = `vless://${UUID}@${CFIP}:${CFPORT}?encryption=none&security=tls&alpn=h3&sni=${domainTrim}&fp=chrome&type=xhttp&mode=auto&host=${domainTrim}&path=${encodeURIComponent(XHTTP_PATH)}#H3-Argo_ESS`;
+    const argoLinkH2 = `vless://${UUID}@${CFIP}:${CFPORT}?encryption=none&security=tls&alpn=h2&sni=${domainTrim}&fp=chrome&type=xhttp&mode=auto&host=${domainTrim}&path=${encodeURIComponent(XHTTP_PATH)}#Argo-H2_ESS`;
+    const argoLinkH3 = `vless://${UUID}@${CFIP}:${CFPORT}?encryption=none&security=tls&alpn=h3&sni=${domainTrim}&fp=chrome&type=xhttp&mode=auto&host=${domainTrim}&path=${encodeURIComponent(XHTTP_PATH)}#Argo-H3_ESS`;
     globalLinks.push(argoLinkH2);
     globalLinks.push(argoLinkH3);
   }
