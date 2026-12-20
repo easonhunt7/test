@@ -89,12 +89,13 @@ function detectMemoryMB() {
 }
 const detectedMemory = detectMemoryMB();
 const totalMemMB = detectedMemory.limitMB || detectedMemory.hostMB;
+const lowMemoryMode = totalMemMB <= 160;
 let singboxMemLimit, xrayMemLimit, cloudflaredMemLimit, dynamicGOGC, dynamicProcs;
 
 if (detectedMemory.limitMB) {
   if (totalMemMB <= 160) {
-    singboxMemLimit = "32MiB"; xrayMemLimit = "32MiB"; cloudflaredMemLimit = "64MiB";
-    dynamicGOGC = "300"; dynamicProcs = "1";
+    singboxMemLimit = "20MiB"; xrayMemLimit = "20MiB"; cloudflaredMemLimit = "40MiB";
+    dynamicGOGC = "100"; dynamicProcs = "1";
   } else if (totalMemMB < 256) {
     singboxMemLimit = "64MiB"; xrayMemLimit = "64MiB"; cloudflaredMemLimit = "96MiB";
     dynamicGOGC = "250"; dynamicProcs = "2";
@@ -114,8 +115,8 @@ if (detectedMemory.limitMB) {
 } else if (totalMemMB <= 160) {
   singboxMemLimit = "20MiB";
   xrayMemLimit = "20MiB";
-  cloudflaredMemLimit = "45MiB";
-  dynamicGOGC = "400";
+  cloudflaredMemLimit = "40MiB";
+  dynamicGOGC = "100";
   dynamicProcs = "1";
 } else if (totalMemMB < 256) {
   singboxMemLimit = "40MiB";
