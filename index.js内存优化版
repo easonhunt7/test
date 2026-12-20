@@ -24,7 +24,7 @@ const ARGO_DOMAIN = process.env.ARGO_DOMAIN || "";                              
 
 const ARGO_AUTH = process.env.ARGO_AUTH || "";                                        // 固定隧道 Token（必须与 PORT/DOMAIN 同时具备才部署）
 
-const ARGO_PROTOCOL = process.env.ARGO_PROTOCOL || "http2";                            // http2 或 quic（http2=稳定+低占用 ；quic=响应快+占用略高）
+const ARGO_PROTOCOL = process.env.ARGO_PROTOCOL || "http2";                           // http2 或 quic（http2=稳定+低占用 ；quic=响应快+占用略高）
 
 const ARGO_CONNECTIONS = process.env.ARGO_CONNECTIONS || "4";                         // 隧道连接数量 （建议http2≤4 ；quic=1）
 
@@ -94,8 +94,8 @@ let singboxMemLimit, xrayMemLimit, cloudflaredMemLimit, dynamicGOGC, dynamicProc
 
 if (detectedMemory.limitMB) {
   if (totalMemMB <= 160) {
-    singboxMemLimit = "20MiB"; xrayMemLimit = "20MiB"; cloudflaredMemLimit = "45MiB";
-    dynamicGOGC = "100"; dynamicProcs = "1";
+    singboxMemLimit = "20MiB"; xrayMemLimit = "32MiB"; cloudflaredMemLimit = "45MiB";
+    dynamicGOGC = "300"; dynamicProcs = "1";
   } else if (totalMemMB < 256) {
     singboxMemLimit = "64MiB"; xrayMemLimit = "64MiB"; cloudflaredMemLimit = "96MiB";
     dynamicGOGC = "250"; dynamicProcs = "2";
@@ -114,9 +114,9 @@ if (detectedMemory.limitMB) {
   }
 } else if (totalMemMB <= 160) {
   singboxMemLimit = "20MiB";
-  xrayMemLimit = "20MiB";
+  xrayMemLimit = "32MiB";
   cloudflaredMemLimit = "45MiB";
-  dynamicGOGC = "100";
+  dynamicGOGC = "300";
   dynamicProcs = "1";
 } else if (totalMemMB < 256) {
   singboxMemLimit = "40MiB";
@@ -1530,7 +1530,7 @@ async function main() {
       streamSettings: {
         network: "xhttp",
         security: "tls",
-        xhttpSettings: { path: xhttpPath, mode: "auto", scMaxConcurrentStreams: lowMemoryMode ? 4 : 16, ...(lowMemoryMode ? { scMaxEachPostBytes: 262144, scMaxBufferedPosts: 8 } : {}) },
+        xhttpSettings: { path: xhttpPath, mode: "auto", scMaxConcurrentStreams: lowMemoryMode ? 8 : 16, ...(lowMemoryMode ? { scMaxEachPostBytes: 524288, scMaxBufferedPosts: 16 } : {}) },
         tlsSettings: {
           alpn,
           certificates: [{ certificateFile: xhttpCert.certPath, keyFile: xhttpCert.keyPath }]
